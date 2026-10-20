@@ -456,6 +456,11 @@ void McpServer::GetToolsList(int id, const std::string& cursor, bool list_user_o
     bool found_cursor = cursor.empty();
     auto it = tools_.begin();
     std::string next_cursor = "";
+    // Diagnostics only: proves which tools actually reached the AI. Without it,
+    // "tool registered" is the only thing visible in the log, while a tool that
+    // fell into a later page (nextCursor) would be silently invisible.
+    std::string listed_names;
+    int listed_count = 0;
     
     while (it != tools_.end()) {
         // 如果我们还没有找到起始位置，继续搜索
@@ -482,8 +487,15 @@ void McpServer::GetToolsList(int id, const std::string& cursor, bool list_user_o
         }
         
         json += tool_json;
+        listed_names += (*it)->name();
+        listed_names += " ";
+        ++listed_count;
         ++it;
     }
+    
+    ESP_LOGI(TAG, "tools/list(ai=%d): %d tool(s) [%s] payload=%d next_cursor='%s'",
+             list_user_only_tools ? 0 : 1, listed_count, listed_names.c_str(),
+             static_cast<int>(json.size()), next_cursor.c_str());
     
     if (json.back() == ',') {
         json.pop_back();
@@ -516,6 +528,8 @@ void McpServer::DoToolCall(int id, const std::string& tool_name, const cJSON* to
         ReplyError(id, "Unknown tool: " + tool_name);
         return;
     }
+
+    ESP_LOGI(TAG, "tools/call received: %s", tool_name.c_str());
 
     PropertyList arguments = (*tool_iter)->properties();
     try {
@@ -552,8 +566,9 @@ void McpServer::DoToolCall(int id, const std::string& tool_name, const cJSON* to
     app.Schedule([this, id, tool_iter, arguments = std::move(arguments)]() {
         try {
             ReplyResult(id, (*tool_iter)->Call(arguments));
+            ESP_LOGI(TAG, "tools/call done: %s", (*tool_iter)->name().c_str());
         } catch (const std::exception& e) {
-            ESP_LOGE(TAG, "tools/call: %s", e.what());
+            ESP_LOGE(TAG, "tools/call %s failed: %s", (*tool_iter)->name().c_str(), e.what());
             ReplyError(id, e.what());
         }
     });

@@ -61,7 +61,10 @@ private:
         io_config.lcd_param_bits = 8;
         ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io_config, &panel_io));
 
-        ESP_LOGI(TAG, "Install ST7789 panel driver (%dx%d)", DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        ESP_LOGI(TAG, "Install ST7789 panel driver (%dx%d landscape, swap_xy=%d mirror_x=%d "
+                      "mirror_y=%d)",
+                 DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_SWAP_XY, DISPLAY_MIRROR_X,
+                 DISPLAY_MIRROR_Y);
         esp_lcd_panel_dev_config_t panel_config = {};
         panel_config.reset_gpio_num = DISPLAY_RST_PIN;
         panel_config.rgb_ele_order = DISPLAY_RGB_ORDER;
@@ -71,6 +74,11 @@ private:
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
         ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, DISPLAY_INVERT_COLOR));
+
+        // Landscape orientation is done in hardware (ST7789 MADCTL): MV swaps
+        // rows/columns so the panel address window becomes 320x240. This must
+        // match the swap_xy/mirror passed to the display below, otherwise LVGL
+        // coordinates and panel coordinates disagree.
         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY));
         ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y));
 
@@ -142,6 +150,12 @@ private:
         // 推挽输出并默认拉低，同时注册 self.lamp.* 三个 MCP 工具。
         // 本步骤不改动其驱动电平与工具语义。
         lamp_ = std::make_unique<LampController>(LAMP_GPIO);
+        // 阶段 1/3：注册。注册成功只代表工具进了 McpServer 的列表，不代表
+        // 已经暴露给 XiaoZhi，更不代表语音调用成功；后续阶段分别在
+        // mcp_server.cc 的 tools/list（暴露）与 tools/call（调用）打印日志。
+        ESP_LOGI(TAG, "MCP tools registered for lamp (GPIO%d): self.lamp.get_state, "
+                      "self.lamp.turn_on, self.lamp.turn_off",
+                 static_cast<int>(LAMP_GPIO));
 
         // [Eliya's Mind] AHT20 温湿度传感器
         // 通信方式: GPIO bit-bang（绕过 ESP-IDF 5.x i2c_master 驱动，该驱动在 GPIO8/9 上数据 NACK）

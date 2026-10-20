@@ -93,8 +93,11 @@ set(EMOTE_RESOLUTION "320_240")
 # Set default assets if the board uses partition table V2
 if(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI)
     set(BOARD_DIR "bread-compact-wifi")
-    set(BUILTIN_TEXT_FONT font_noto_sans_basic_14_1)
-    set(BUILTIN_ICON_FONT font_material_symbols_14_1)
+    # [Eliya's Mind] 320x240 横屏 ST7789：14px/1bpp 在 2.4 寸屏上偏小且无抗锯齿，
+    # 改用 16px/4bpp。资源分区会随之打包 font_noto_sans_common_16_4.bin
+    # （common 字符集 6845 字，覆盖界面全部中文）。
+    set(BUILTIN_TEXT_FONT font_noto_sans_basic_16_4)
+    set(BUILTIN_ICON_FONT font_material_symbols_16_4)
 elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_ML307)
     set(BOARD_DIR "bread-compact-ml307")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_14_1)

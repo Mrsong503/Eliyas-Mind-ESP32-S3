@@ -38,19 +38,31 @@
 #define VOLUME_UP_BUTTON_GPIO   GPIO_NUM_40
 #define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_39
 
-// [Eliya's Mind] ST7789 SPI TFT（2.4 寸，240x320，8 针）
+// [Eliya's Mind] ST7789 SPI TFT（2.4 寸，240x320 面板，使用横屏 320x240）
 // 接线：VCC->3.3V, GND->GND, SCLK->GPIO12, MOSI/SDA->GPIO11,
 //       CS->GPIO10, DC->GPIO13, RESET->GPIO14, BLK->3.3V（常亮，不占 GPIO）
 // 注意：GPIO10-14 与本板型其他外设（音频 4/5/6/15/16/17、AHT20 8/9、
 //       按键 0/39/40/47、LED 48）无冲突。
+//
+// 横屏原理（ESP-IDF 5.5 esp_lcd_panel_st7789）：
+//   面板原生坐标系是 240(列) x 320(行)。把 MADCTL 的 MV 位置 1 交换行列后，
+//   面板地址窗口变成 320(列) x 240(行)，因此 LVGL 直接按 320x240 作画即可，
+//   不需要 LVGL 软件旋转（sw_rotate=0），也不会有每帧重排的开销。
+//   esp_lcd 侧的 swap_xy/mirror 与 lvgl_port 的 rotation 配置必须一致，
+//   否则会出现“控件横排但坐标仍是竖屏”的花屏/偏移。
+//
+// 横屏朝向可用下面两个宏微调（MADCTL 的 MX/MY 位）：
+//   MIRROR_X=false, MIRROR_Y=true  -> MADCTL 0xA0（顺时针 90°）
+//   MIRROR_X=true,  MIRROR_Y=false -> MADCTL 0x60（逆时针 90°）<- 当前使用
+// 若实机画面整体旋转 180° 或镜像，只需把这两个宏互换，无需改动代码。
 #define LCD_TYPE_ST7789_SERIAL
-#define DISPLAY_WIDTH   240
-#define DISPLAY_HEIGHT  320
+#define DISPLAY_WIDTH   320
+#define DISPLAY_HEIGHT  240
 #define DISPLAY_OFFSET_X  0
 #define DISPLAY_OFFSET_Y  0
-#define DISPLAY_MIRROR_X false
+#define DISPLAY_MIRROR_X true
 #define DISPLAY_MIRROR_Y false
-#define DISPLAY_SWAP_XY  false
+#define DISPLAY_SWAP_XY  true
 #define DISPLAY_INVERT_COLOR false
 #define DISPLAY_RGB_ORDER  LCD_RGB_ELEMENT_ORDER_RGB
 #define DISPLAY_SPI_MODE 0
