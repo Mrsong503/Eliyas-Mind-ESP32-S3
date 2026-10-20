@@ -42,6 +42,11 @@ public:
             return true;
         });
     }
+
+    // Read-only accessor: current *software command* state.
+    // This does NOT change any GPIO behaviour, level or MCP tool semantics;
+    // it only lets the UI report the command state that was last issued.
+    bool power() const { return power_; }
 };
 
 
