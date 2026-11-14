@@ -146,13 +146,16 @@ private:
 
     // 物联网初始化，逐步迁移到 MCP 协议
     void InitializeTools() {
-        // GPIO18 继电器：仅软件原型。LampController 在构造时初始化 GPIO18 为
-        // 推挽输出并默认拉低，同时注册 self.lamp.* 三个 MCP 工具。
-        // 本步骤不改动其驱动电平与工具语义。
+        // GPIO18 继电器：模块控制端（IN/VCC/GND）已接到本板，但模块 VCC 究竟取
+        // 3.3V 还是 5V 尚未核实，触点侧负载也尚未最终接线，因此代码只对 GPIO18
+        // 负责，不对“物理灯已亮/灭”做任何断言。
+        // LampController 在构造时把 GPIO18 配为推挽输出、默认写 LOW 并回读确认，
+        // 随后注册 self.lamp.* 三个 MCP 工具（含真实执行回调）。
         lamp_ = std::make_unique<LampController>(LAMP_GPIO);
-        // 阶段 1/3：注册。注册成功只代表工具进了 McpServer 的列表，不代表
+        // 阶段 1/4：注册。注册成功只代表工具进了 McpServer 的列表，不代表
         // 已经暴露给 XiaoZhi，更不代表语音调用成功；后续阶段分别在
-        // mcp_server.cc 的 tools/list（暴露）与 tools/call（调用）打印日志。
+        // mcp_server.cc 的 tools/list（暴露）与 tools/call（调用）、
+        // lamp_controller.h 的 ApplyPower（执行 + 回读）打印日志。
         ESP_LOGI(TAG, "MCP tools registered for lamp (GPIO%d): self.lamp.get_state, "
                       "self.lamp.turn_on, self.lamp.turn_off",
                  static_cast<int>(LAMP_GPIO));

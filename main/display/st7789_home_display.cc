@@ -279,8 +279,10 @@ void St7789HomeDisplay::BuildHomeUi() {
     lv_label_set_long_mode(lamp_state_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_width(lamp_state_label_, LV_PCT(100));
 
+    // 只陈述可核实的事实：模块控制端已接 GPIO18，供电与负载仍待确认。
+    // 不写“继电器尚未接入”（与当前硬件不符），也不写“灯已亮/灭”（无物理反馈）。
     lamp_note_label_ =
-        CreateLabel(lamp_card_, "继电器尚未接入\nGPIO18 软件原型", kColorWarn);
+        CreateLabel(lamp_card_, "继电器已接入\n供电/负载待确认", kColorWarn);
     lv_label_set_long_mode(lamp_note_label_, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(lamp_note_label_, LV_PCT(100));
 

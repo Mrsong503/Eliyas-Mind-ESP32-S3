@@ -21,9 +21,10 @@
  * Honesty rules baked into this class:
  *  - Wi-Fi status, SSID and IP come from WifiManager; XiaoZhi status comes from
  *    Application::GetDeviceState(). Nothing is hard-coded or fabricated.
- *  - The lamp card shows the *software command* state only. Because no relay
- *    hardware is connected yet, the card states explicitly that GPIO18 is a
- *    software prototype and that the shown state is NOT real lamp feedback.
+ *  - The lamp card shows the *software command* state only. The relay module's
+ *    control input is wired to GPIO18, but its VCC rail and the contact-side
+ *    load are not yet verified, so the card states that power/load are pending
+ *    and never presents the shown state as real lamp feedback.
  *  - No clock is ever drawn (no time source is assumed).
  *  - No temperature/humidity is shown.
  *  - No clickable control is created: this build has no touch panel.
