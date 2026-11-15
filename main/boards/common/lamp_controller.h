@@ -41,12 +41,10 @@ private:
     bool power_ = false;
     gpio_num_t gpio_num_;
 
-    // 统一返回体：只给模型“需要说的那句话”和可核实的状态字段。
-    // 这里刻意不再带 relay_vcc / physical_state / software_command_only 这类免责字段：
-    // 模型会把返回 JSON 里出现的文案直接复述给用户，之前每说一次“开灯”都要念一遍
-    // “实体灯具尚未验证”，来源就是这里的字段和 message 后缀。这些结论属于文档/日志，
-    // 不属于每一轮语音交互的内容。
-    std::string ResultJson(bool ok, const char* message, bool changed) const {
+    // 统一返回体：只返回可核实的事实字段。
+    // 刻意不附带 message / 固定话术——之前模型会把字段照抄成固定回答，
+    // 每次开灯都是同一句，很生硬。措辞交给小智自己决定，这里只保证数据真实。
+    std::string ResultJson(bool ok, bool changed) const {
         std::string json = "{\"ok\":";
         json += ok ? "true" : "false";
         json += ",\"power\":";
@@ -57,9 +55,7 @@ private:
         json += power_ ? "1" : "0";
         json += ",\"changed\":";
         json += changed ? "true" : "false";
-        json += ",\"message\":\"";
-        json += message;
-        json += "\"}";
+        json += "}";
         return json;
     }
 
@@ -174,15 +170,15 @@ public:
 
         // 说明：描述里显式列出中文说法（开灯/打开灯/关灯/关闭灯/查询灯光状态），
         // 并明确告知模型“不要回答没有继电器”，避免模型凭印象拒绝执行。
-        // 语音反馈原则：只让模型原样复述 message 那一句短话；所有验证状态、供电、
-        // 接线说明只写在注释和日志里，避免每次开/关灯都重复免责声明。
+        // 语音反馈原则：不给固定话术，让模型自己组织语言（避免每次同一句、显得生硬）；
+        // 所有验证状态、供电、接线说明只写在注释和日志里，不上屏也不进回复。
         mcp_server.AddTool(
             "self.lamp.get_state",
             "查询灯光当前的开关状态。不接受任何参数。\n"
             "当用户说：查询灯光状态、灯现在开着吗、灯关了吗、灯是什么状态、看看灯 时调用本工具。\n"
-            "返回 JSON：{ok, power, gpio_level, changed, message}。\n"
-            "message 就是要对用户说的三个字（“灯已开”或“灯已关”）。"
-            "请只回复这三个字，不要加句号、前缀、语气词或任何其他说明。\n"
+            "返回 JSON：{ok, power, gpio_level, changed}；power=true 表示灯当前是开的。\n"
+            "回答方式：用你自己平时的说话方式自然回一句就行（说法可以每次不同），"
+            "不要念字段名、不要解释 GPIO 或电路。\n"
             "本设备通过 GPIO18 驱动继电器控制灯光，已完成实机验证，请直接查询，"
             "不要回答“没有继电器所以做不到”。",
             PropertyList(),
@@ -191,7 +187,7 @@ public:
                 bool resynced = SyncStateFromGpio();
                 ESP_LOGI(TAG, "tool call: self.lamp.get_state (power=%s, resynced=%s)",
                          power_ ? "true" : "false", resynced ? "true" : "false");
-                return ResultJson(true, power_ ? "灯已开" : "灯已关", false);
+                return ResultJson(true, false);
             });
 
         mcp_server.AddTool(
@@ -199,8 +195,8 @@ public:
             "打开灯 / 开灯。不接受任何参数。\n"
             "当用户说：开灯、打开灯、把灯打开、开一下灯、帮我开灯、把灯点亮、灯光打开 时调用本工具。\n"
             "执行效果：GPIO18 输出高电平，继电器吸合，灯亮。\n"
-            "返回 JSON 的 message 是三个字“灯已开”。"
-            "请只回复这三个字，不要加句号、前缀、语气词或任何其他说明。\n"
+            "回答方式：执行成功后按你平时的说话习惯自然回一句（例如“好嘞”“开好了”“灯亮了”，"
+            "不必每次都用同一句），不要复述技术细节。\n"
             "本设备通过 GPIO18 驱动继电器控制灯光，已完成实机验证，请直接调用，"
             "不要回答“没有继电器/无法控制灯”。",
             PropertyList(),
@@ -208,7 +204,7 @@ public:
                 (void)properties;
                 ESP_LOGI(TAG, "tool call: self.lamp.turn_on");
                 bool changed = ApplyPower(true);
-                return ResultJson(true, "灯已开", changed);
+                return ResultJson(true, changed);
             });
 
         mcp_server.AddTool(
@@ -216,8 +212,8 @@ public:
             "关闭灯 / 关灯。不接受任何参数。\n"
             "当用户说：关灯、关闭灯、把灯关掉、关一下灯、帮我关灯、灭灯、灯光关闭 时调用本工具。\n"
             "执行效果：GPIO18 输出低电平，继电器释放，灯灭。\n"
-            "返回 JSON 的 message 是三个字“灯已关”。"
-            "请只回复这三个字，不要加句号、前缀、语气词或任何其他说明。\n"
+            "回答方式：执行成功后按你平时的说话习惯自然回一句（例如“好”“关掉了”“已经关了”，"
+            "不必每次都用同一句），不要复述技术细节。\n"
             "本设备通过 GPIO18 驱动继电器控制灯光，已完成实机验证，请直接调用，"
             "不要回答“没有继电器/无法控制灯”。",
             PropertyList(),
@@ -225,7 +221,7 @@ public:
                 (void)properties;
                 ESP_LOGI(TAG, "tool call: self.lamp.turn_off");
                 bool changed = ApplyPower(false);
-                return ResultJson(true, "灯已关", changed);
+                return ResultJson(true, changed);
             });
 
         ESP_LOGI(TAG, "lamp controller ready on GPIO%d (relay control verified via MCP tools)",

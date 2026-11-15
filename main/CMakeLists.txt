@@ -18,6 +18,8 @@ set(SOURCES "audio/audio_codec.cc"
             "display/lcd_display.cc"
             "display/oled_display.cc"
             "display/st7789_home_display.cc"
+            "display/home_weather.cc"
+            "display/weather_icons.c"
             "display/lvgl_display/lvgl_display.cc"
             "display/emote_display.cc"
             "display/lvgl_display/emoji_collection.cc"
@@ -1070,6 +1072,7 @@ idf_component_register(SRCS ${SOURCES}
                         esp_driver_jpeg
                         esp_driver_ppa
                         esp_driver_tsens
+                        esp_http_client
                         esp_app_format
                         app_update
                         spi_flash

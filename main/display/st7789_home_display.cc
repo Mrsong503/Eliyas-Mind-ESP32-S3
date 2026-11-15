@@ -3,13 +3,15 @@
 #include <esp_log.h>
 #include <esp_lvgl_port.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 #include "application.h"
 #include "assets.h"
-#include "board.h"
+#include "home_weather.h"
 #include "lvgl_theme.h"
 #include "wifi_manager.h"
 
@@ -17,30 +19,39 @@
 
 namespace {
 
-// A 320x240 landscape panel has very little vertical room, so every row is
-// budgeted explicitly instead of relying on content-sized stacks.
-// With the 16px/4bpp font (CJK advance = 16px) the card widths below were
-// checked so that no label needs ellipsis: lamp card 158 + gap 8 + info 134 = 300.
-constexpr int kRootPad = 10;
-constexpr int kRootGap = 6;
-constexpr int kHeaderHeight = 26;
-constexpr int kLampCardWidth = 158;
-constexpr int kCardGap = 8;
-constexpr int kCardPad = 10;
+// 布局常量（320x240，与 UI-Layout-Spec.md 一致）
+constexpr int kW = 320;
+constexpr int kH = 240;
+
+const char* const kWeekdays[] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+
+// 这些状态文案会由底部语音槽单独显示，若再写进日期位就会出现两份相同信息。
+// 注意只匹配精确前缀："连接中" 不能吃掉 "连接 Keyboard racing..."
+bool IsStateEcho(const char* text) {
+    static const char* const kEcho[] = {"聆听", "说话", "连接中", "待命", "空闲"};
+    for (const char* prefix : kEcho) {
+        if (strncmp(text, prefix, strlen(prefix)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Construction / destruction
+// 构造 / 析构
 // ---------------------------------------------------------------------------
 
 St7789HomeDisplay::St7789HomeDisplay(esp_lcd_panel_io_handle_t panel_io,
                                      esp_lcd_panel_handle_t panel, int width, int height,
                                      int offset_x, int offset_y, bool mirror_x, bool mirror_y,
-                                     bool swap_xy, LampStateGetter lamp_state_getter)
+                                     bool swap_xy, LampStateGetter lamp_state_getter,
+                                     TempHumidityGetter temp_humidity_getter)
     : SpiLcdDisplay(panel_io, panel, width, height, offset_x, offset_y, mirror_x, mirror_y,
                     swap_xy),
-      lamp_state_getter_(std::move(lamp_state_getter)) {}
+      lamp_state_getter_(std::move(lamp_state_getter)),
+      temp_humidity_getter_(std::move(temp_humidity_getter)) {}
 
 St7789HomeDisplay::~St7789HomeDisplay() {
     if (refresh_timer_ != nullptr) {
@@ -50,29 +61,28 @@ St7789HomeDisplay::~St7789HomeDisplay() {
 }
 
 // ---------------------------------------------------------------------------
-// Small helpers
+// 基础构件
 // ---------------------------------------------------------------------------
 
-lv_obj_t* St7789HomeDisplay::CreateCard(lv_obj_t* parent, lv_coord_t width, lv_coord_t height) {
-    lv_obj_t* card = lv_obj_create(parent);
-    lv_obj_set_size(card, width, height);
-    lv_obj_set_style_bg_color(card, lv_color_hex(kColorCard), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(card, lv_color_hex(kColorCardBorder), LV_PART_MAIN);
-    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
-    lv_obj_set_style_radius(card, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(card, kCardPad, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(card, 4, LV_PART_MAIN);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_scrollbar_mode(card, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    return card;
+lv_obj_t* St7789HomeDisplay::MakeSlot(lv_obj_t* parent, int x, int y, int w, int h) {
+    lv_obj_t* slot = lv_obj_create(parent);
+    lv_obj_set_size(slot, w, h);
+    lv_obj_set_pos(slot, x, y);
+    lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(slot, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(slot, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(slot, 0, LV_PART_MAIN);
+    lv_obj_set_scrollbar_mode(slot, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
+    return slot;
 }
 
-lv_obj_t* St7789HomeDisplay::CreateLabel(lv_obj_t* parent, const char* text, uint32_t color) {
+lv_obj_t* St7789HomeDisplay::MakeLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t color) {
     lv_obj_t* label = lv_label_create(parent);
-    lv_label_set_text(label, text);
+    lv_label_set_text(label, "");
+    if (font != nullptr) {
+        lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
+    }
     lv_obj_set_style_text_color(label, lv_color_hex(color), LV_PART_MAIN);
     lv_obj_set_style_text_opa(label, LV_OPA_COVER, LV_PART_MAIN);
     return label;
@@ -88,18 +98,13 @@ void St7789HomeDisplay::SetupUI() {
         return;
     }
 
-    Display::SetupUI();  // Mark SetupUI as called
+    Display::SetupUI();
     DisplayLockGuard lock(this);
 
     lv_obj_t* screen = lv_screen_active();
 
     // ------------------------------------------------------------------
-    // Base-class members.
-    //
-    // LcdDisplay::SetTheme() and both destructors dereference a fixed set of
-    // member widgets. This UI does not use the chat/bubble layout, but the
-    // objects still have to exist so those code paths stay safe. Everything
-    // created here is hidden.
+    // 基类成员：SetTheme() 与析构会解引用这些控件，必须存在，全部隐藏。
     // ------------------------------------------------------------------
     container_ = lv_obj_create(screen);
     lv_obj_set_size(container_, width_, height_);
@@ -151,8 +156,7 @@ void St7789HomeDisplay::SetupUI() {
     low_battery_label_ = lv_label_create(low_battery_popup_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
 
-    // Must be an image widget (not a plain object): LcdDisplay::SetPreviewImage()
-    // calls lv_image_set_src() on it, which asserts on the image class.
+    // 必须是 image 控件：LcdDisplay::SetPreviewImage() 会对它调用 lv_image_set_src()
     preview_image_ = lv_image_create(screen);
     lv_obj_set_size(preview_image_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(preview_image_, LV_OPA_TRANSP, 0);
@@ -170,24 +174,19 @@ void St7789HomeDisplay::SetupUI() {
     lv_obj_add_flag(chat_message_label_, LV_OBJ_FLAG_HIDDEN);
 
     // ------------------------------------------------------------------
-    // The actual home UI
+    // 真正的首页
     // ------------------------------------------------------------------
     BuildHomeUi();
-
-    // Apply the dark theme only after every base widget exists, because
-    // LcdDisplay::SetTheme() touches all of them.
     ApplyDarkTheme();
 
-    // The built-in font only ships the "basic" charset (890 glyphs), which does
-    // not cover the Chinese labels used here. The assets partition carries the
-    // "common" charset, so apply it now instead of waiting for the network
-    // assets check (which only runs once the device is online).
+    // 内置字体只有 basic 字符集（890 字），中文标签来自 assets 分区的 common 字符集。
+    // 必须在隐藏控件创建完成之后再应用（SetTheme 会解引用它们）。
     LoadTextFontFromAssets();
 
     RefreshStates();
 
     refresh_timer_ = lv_timer_create(RefreshTimerCallback, 1000, this);
-    ESP_LOGI(TAG, "ST7789 home UI ready (landscape %dx%d)", width_, height_);
+    ESP_LOGI(TAG, "Desk Weather UI ready (landscape %dx%d)", width_, height_);
 }
 
 void St7789HomeDisplay::BuildHomeUi() {
@@ -198,128 +197,113 @@ void St7789HomeDisplay::BuildHomeUi() {
     lv_obj_set_style_pad_all(screen, 0, LV_PART_MAIN);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Root: vertical stack -> header / body / footer
     root_ = lv_obj_create(screen);
-    lv_obj_set_size(root_, width_, height_);
+    lv_obj_set_size(root_, kW, kH);
     lv_obj_set_pos(root_, 0, 0);
     lv_obj_set_style_radius(root_, 0, LV_PART_MAIN);
     lv_obj_set_style_border_width(root_, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(root_, lv_color_hex(kColorBackground), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(root_, kRootPad, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(root_, kRootGap, LV_PART_MAIN);
-    lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_all(root_, 0, LV_PART_MAIN);
     lv_obj_set_scrollbar_mode(root_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_remove_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
 
-    // ---------------- Header: ELIYA | SMART HOME | Wi-Fi ----------------
-    header_ = lv_obj_create(root_);
-    lv_obj_set_size(header_, LV_PCT(100), kHeaderHeight);
-    lv_obj_set_style_bg_opa(header_, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(header_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(header_, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(header_, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(header_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollbar_mode(header_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_remove_flag(header_, LV_OBJ_FLAG_SCROLLABLE);
+    // ---------------- 1) 时间（左上） ----------------
+    // 时间：48px，槽位高度按行高给足，避免裁切
+    lv_obj_t* time_slot = MakeSlot(root_, 16, 4, 150, 62);
+    time_label_ = MakeLabel(time_slot, &lv_font_montserrat_48, kColorText);
+    lv_obj_align(time_label_, LV_ALIGN_LEFT_MID, 0, 0);
 
-    lv_obj_t* brand = lv_obj_create(header_);
-    lv_obj_set_size(brand, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(brand, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(brand, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(brand, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(brand, 8, LV_PART_MAIN);
-    lv_obj_set_flex_flow(brand, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(brand, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_remove_flag(brand, LV_OBJ_FLAG_SCROLLABLE);
+    // 日期：16px（同时兼作通知位）
+    lv_obj_t* date_slot = MakeSlot(root_, 16, 70, 186, 22);
+    date_label_ = MakeLabel(date_slot, nullptr, kColorSub);
+    lv_obj_set_width(date_label_, LV_PCT(100));
+    lv_label_set_long_mode(date_label_, LV_LABEL_LONG_DOT);
+    lv_obj_align(date_label_, LV_ALIGN_LEFT_MID, 0, 0);
 
-    title_label_ = CreateLabel(brand, "ELIYA", kColorAccent);
-    subtitle_label_ = CreateLabel(brand, "SMART HOME", kColorMuted);
+    // ---------------- 2) 室外天气（右上，右对齐 x=304） ----------------
+    lv_obj_t* city_slot = MakeSlot(root_, 140, 4, 164, 22);
+    city_label_ = MakeLabel(city_slot, nullptr, kColorSub);
+    lv_obj_set_width(city_label_, LV_PCT(100));
+    lv_label_set_long_mode(city_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(city_label_, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_obj_align(city_label_, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Wi-Fi state: coloured dot + real status text
-    lv_obj_t* wifi_box = lv_obj_create(header_);
-    lv_obj_set_size(wifi_box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(wifi_box, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(wifi_box, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(wifi_box, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(wifi_box, 6, LV_PART_MAIN);
-    lv_obj_set_flex_flow(wifi_box, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(wifi_box, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    lv_obj_remove_flag(wifi_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t* icon_slot = MakeSlot(root_, 194, 28, 40, 40);
+    weather_icon_ = lv_image_create(icon_slot);
+    lv_obj_center(weather_icon_);
+    lv_obj_add_flag(weather_icon_, LV_OBJ_FLAG_HIDDEN);
 
-    wifi_dot_ = lv_obj_create(wifi_box);
-    lv_obj_set_size(wifi_dot_, 8, 8);
-    lv_obj_set_style_radius(wifi_dot_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_border_width(wifi_dot_, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(wifi_dot_, lv_color_hex(kColorMuted), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(wifi_dot_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_t* temp_slot = MakeSlot(root_, 238, 30, 66, 54);
+    temp_label_ = MakeLabel(temp_slot, &lv_font_montserrat_36, kColorText);
+    lv_obj_align(temp_label_, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    wifi_label_ = CreateLabel(wifi_box, "读取中", kColorMuted);
+    lv_obj_t* upd_slot = MakeSlot(root_, 194, 86, 110, 18);
+    updated_label_ = MakeLabel(upd_slot, &lv_font_montserrat_14, kColorMuted);
+    lv_obj_align(updated_label_, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // ---------------- Body: lamp card | info card ----------------
-    body_ = lv_obj_create(root_);
-    lv_obj_set_size(body_, LV_PCT(100), 1);
-    lv_obj_set_flex_grow(body_, 1);
-    lv_obj_set_style_bg_opa(body_, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(body_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(body_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(body_, kCardGap, LV_PART_MAIN);
-    lv_obj_set_flex_flow(body_, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(body_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_scrollbar_mode(body_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_remove_flag(body_, LV_OBJ_FLAG_SCROLLABLE);
+    // ---------------- 3) 室内温湿度卡片 ----------------
+    card_ = lv_obj_create(root_);
+    lv_obj_set_pos(card_, 12, 120);
+    lv_obj_set_size(card_, 296, 84);
+    lv_obj_set_style_radius(card_, 14, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card_, lv_color_hex(kColorCard), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card_, lv_color_hex(kColorCardBorder), LV_PART_MAIN);
+    lv_obj_set_style_border_width(card_, 1, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(card_, 0, LV_PART_MAIN);
+    lv_obj_set_scrollbar_mode(card_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(card_, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Left: lamp (software command state only)
-    lamp_card_ = CreateCard(body_, kLampCardWidth, LV_PCT(100));
-    lamp_title_label_ = CreateLabel(lamp_card_, "灯光控制", kColorMuted);
-    lamp_state_label_ = CreateLabel(lamp_card_, "软件指令：读取中", kColorText);
-    lv_label_set_long_mode(lamp_state_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(lamp_state_label_, LV_PCT(100));
+    card_title_ = MakeLabel(card_, nullptr, kColorSub);
+    lv_label_set_text(card_title_, "室内 · AHT20");
+    lv_obj_set_pos(card_title_, 14, 3);
 
-    // 只陈述可核实的事实：模块控制端已接 GPIO18，供电与负载仍待确认。
-    // 不写“继电器尚未接入”（与当前硬件不符），也不写“灯已亮/灭”（无物理反馈）。
-    lamp_note_label_ =
-        CreateLabel(lamp_card_, "继电器已接入\n供电/负载待确认", kColorWarn);
-    lv_label_set_long_mode(lamp_note_label_, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(lamp_note_label_, LV_PCT(100));
+    // 温度：数值 36px + 单位 16px，单位用 align_to 贴在数值右侧
+    indoor_temp_box_ = MakeSlot(card_, 14, 22, 132, 50);
+    indoor_temp_ = MakeLabel(indoor_temp_box_, &lv_font_montserrat_36, kColorText);
+    lv_label_set_text(indoor_temp_, "--");
+    lv_obj_align(indoor_temp_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    indoor_temp_unit_ = MakeLabel(indoor_temp_box_, nullptr, kColorSub);
+    lv_label_set_text(indoor_temp_unit_, "°C");
+    lv_obj_align_to(indoor_temp_unit_, indoor_temp_, LV_ALIGN_OUT_RIGHT_BOTTOM, 3, -8);
 
-    // Right: XiaoZhi state + network details
-    info_card_ = CreateCard(body_, 1, LV_PCT(100));
-    lv_obj_set_flex_grow(info_card_, 1);
+    // 分隔线
+    divider_ = lv_obj_create(card_);
+    lv_obj_set_pos(divider_, 148, 28);
+    lv_obj_set_size(divider_, 1, 46);
+    lv_obj_set_style_radius(divider_, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(divider_, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(divider_, lv_color_hex(kColorCardBorder), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(divider_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(divider_, 0, LV_PART_MAIN);
 
-    ai_title_label_ = CreateLabel(info_card_, "XiaoZhi", kColorMuted);
-    ai_state_label_ = CreateLabel(info_card_, "读取中", kColorText);
-    lv_label_set_long_mode(ai_state_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(ai_state_label_, LV_PCT(100));
+    // 湿度
+    indoor_humi_box_ = MakeSlot(card_, 162, 22, 120, 50);
+    indoor_humi_ = MakeLabel(indoor_humi_box_, &lv_font_montserrat_36, kColorText);
+    lv_label_set_text(indoor_humi_, "--");
+    lv_obj_align(indoor_humi_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    indoor_humi_unit_ = MakeLabel(indoor_humi_box_, nullptr, kColorSub);
+    lv_label_set_text(indoor_humi_unit_, "%");
+    lv_obj_align_to(indoor_humi_unit_, indoor_humi_, LV_ALIGN_OUT_RIGHT_BOTTOM, 3, -8);
 
-    net_state_label_ = CreateLabel(info_card_, "网络 读取中", kColorText);
-    lv_label_set_long_mode(net_state_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(net_state_label_, LV_PCT(100));
-
-    net_ip_label_ = CreateLabel(info_card_, "", kColorMuted);
-    lv_label_set_long_mode(net_ip_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(net_ip_label_, LV_PCT(100));
-
-    // ---------------- Footer: transient status message ----------------
-    footer_rule_ = lv_obj_create(root_);
-    lv_obj_set_size(footer_rule_, LV_PCT(100), 1);
-    lv_obj_set_style_bg_color(footer_rule_, lv_color_hex(kColorCardBorder), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(footer_rule_, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(footer_rule_, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(footer_rule_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(footer_rule_, 0, LV_PART_MAIN);
-
-    message_label_ = CreateLabel(root_, kIdleMessage, kColorMuted);
-    lv_label_set_long_mode(message_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(message_label_, LV_PCT(100));
-    lv_obj_set_style_text_align(message_label_, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+    // ---------------- 4) 底部灯带（圆角胶囊，无文字） ----------------
+    // 只用颜色表达灯的状态：开灯 = 暖色光带（亮芯渐变 + 外发光），关灯 = 灰色。
+    band_ = lv_obj_create(root_);
+    lv_obj_set_pos(band_, 16, 214);
+    lv_obj_set_size(band_, 288, 14);
+    // 两端全圆角（LV_RADIUS_CIRCLE 会自动取 min(w,h)/2），做出胶囊感
+    lv_obj_set_style_radius(band_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(band_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(band_, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(band_, lv_color_hex(kColorBandOff), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(band_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_scrollbar_mode(band_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(band_, LV_OBJ_FLAG_SCROLLABLE);
 }
 
 // ---------------------------------------------------------------------------
-// Fonts
+// 字体
 // ---------------------------------------------------------------------------
 
 void St7789HomeDisplay::LoadTextFontFromAssets() {
@@ -328,8 +312,6 @@ void St7789HomeDisplay::LoadTextFontFromAssets() {
         ESP_LOGW(TAG, "Assets partition unavailable; Chinese glyphs may be missing");
         return;
     }
-    // refresh_display_theme=false: this only needs the "common" text font, the
-    // theme itself is already applied above.
     if (assets.Apply(false)) {
         ESP_LOGI(TAG, "Text font applied from assets partition");
     } else {
@@ -338,7 +320,8 @@ void St7789HomeDisplay::LoadTextFontFromAssets() {
 }
 
 void St7789HomeDisplay::CheckCjkFont() {
-    if (cjk_font_checked_ || root_ == nullptr) {
+    static bool checked = false;
+    if (checked || root_ == nullptr) {
         return;
     }
     const lv_font_t* font = lv_obj_get_style_text_font(root_, LV_PART_MAIN);
@@ -346,16 +329,16 @@ void St7789HomeDisplay::CheckCjkFont() {
         return;
     }
     lv_font_glyph_dsc_t dsc = {};
-    // '灯' (U+706F): present only in the "common" charset, absent from "basic".
+    // '灯' (U+706F)：只在 common 字符集里，能被解析说明中文字库已生效
     if (lv_font_get_glyph_dsc(font, &dsc, 0x706F, 0)) {
-        cjk_font_checked_ = true;
-        ESP_LOGI(TAG, "CJK glyph available: font line_height=%d box_w=%d", font->line_height,
+        checked = true;
+        ESP_LOGI(TAG, "CJK glyph available: line_height=%d box_w=%d", font->line_height,
                  dsc.box_w);
     }
 }
 
 // ---------------------------------------------------------------------------
-// State refresh (all values come from real runtime APIs)
+// 刷新
 // ---------------------------------------------------------------------------
 
 void St7789HomeDisplay::RefreshStates() {
@@ -364,98 +347,195 @@ void St7789HomeDisplay::RefreshStates() {
     }
     DisplayLockGuard lock(this);
 
-    auto& wifi = WifiManager::GetInstance();
-
-    // ---- Header Wi-Fi badge (real state) -------------------------------
-    const char* wifi_text = "未连接";
-    uint32_t wifi_color = kColorDanger;
-    if (wifi.IsConfigMode()) {
-        wifi_text = "配网中";
-        wifi_color = kColorWarn;
-    } else if (wifi.IsConnected()) {
-        wifi_text = "已连接";
-        wifi_color = kColorOk;
-    } else if (wifi.IsInitialized()) {
-        wifi_text = "连接中";
-        wifi_color = kColorWarn;
+    // 通知到期 → 恢复日期
+    if (note_active_ && (lv_tick_get() - note_set_at_ms_) >= note_ttl_ms_) {
+        EndNote();
     }
 
-    if (wifi_label_ != nullptr && strcmp(lv_label_get_text(wifi_label_), wifi_text) != 0) {
-        lv_label_set_text(wifi_label_, wifi_text);
+    RefreshClock();
+    RefreshWeather();
+    RefreshIndoor();
+    RefreshLamp();
+    CheckCjkFont();
+}
+
+void St7789HomeDisplay::RefreshClock() {
+    if (time_label_ == nullptr || date_label_ == nullptr) {
+        return;
     }
-    if (wifi_label_ != nullptr) {
-        lv_obj_set_style_text_color(wifi_label_, lv_color_hex(wifi_color), LV_PART_MAIN);
-    }
-    if (wifi_dot_ != nullptr) {
-        lv_obj_set_style_bg_color(wifi_dot_, lv_color_hex(wifi_color), LV_PART_MAIN);
+    time_t now = time(nullptr);
+    struct tm tm_now = {};
+    localtime_r(&now, &tm_now);
+
+    char time_buf[8];
+    char date_buf[28];
+    bool synced = (tm_now.tm_year >= 2025 - 1900);
+    if (synced) {
+        snprintf(time_buf, sizeof(time_buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
+        snprintf(date_buf, sizeof(date_buf), "%d月%d日 %s", tm_now.tm_mon + 1, tm_now.tm_mday,
+                 kWeekdays[tm_now.tm_wday % 7]);
+    } else {
+        snprintf(time_buf, sizeof(time_buf), "--:--");
+        snprintf(date_buf, sizeof(date_buf), "时间未同步");
     }
 
-    // ---- XiaoZhi device state (real enum) ------------------------------
-    if (ai_state_label_ != nullptr) {
-        DeviceState state = Application::GetInstance().GetDeviceState();
-        const char* state_text = DeviceStateText(state);
-        if (strcmp(lv_label_get_text(ai_state_label_), state_text) != 0) {
-            lv_label_set_text(ai_state_label_, state_text);
-        }
-        lv_obj_set_style_text_color(ai_state_label_, lv_color_hex(DeviceStateColor(state)),
+    if (strcmp(last_time_, time_buf) != 0) {
+        snprintf(last_time_, sizeof(last_time_), "%s", time_buf);
+        lv_label_set_text(time_label_, time_buf);
+        lv_obj_set_style_text_color(
+            time_label_, lv_color_hex(synced ? kColorText : kColorAttr), LV_PART_MAIN);
+    }
+
+    // 日期位被临时通知占用时，不去覆盖它
+    if (!note_active_ && strcmp(last_date_, date_buf) != 0) {
+        snprintf(last_date_, sizeof(last_date_), "%s", date_buf);
+        lv_label_set_text(date_label_, date_buf);
+        lv_obj_set_style_text_color(date_label_, lv_color_hex(synced ? kColorSub : kColorMuted),
                                     LV_PART_MAIN);
     }
+}
 
-    // ---- Network details (real SSID / IP) ------------------------------
-    if (net_state_label_ != nullptr) {
-        static char net_buf[56];
-        const char* prefix = "网络 ";
-        if (wifi.IsConfigMode()) {
-            snprintf(net_buf, sizeof(net_buf), "%s配置模式", prefix);
-        } else if (wifi.IsConnected()) {
-            snprintf(net_buf, sizeof(net_buf), "%s已连接", prefix);
+void St7789HomeDisplay::RefreshWeather() {
+    auto& ws = WeatherService::GetInstance();
+    WeatherService::Snapshot snap;
+    bool has = ws.Get(&snap);
+
+    if (city_label_ != nullptr) {
+        char city_buf[40];
+        if (has) {
+            snprintf(city_buf, sizeof(city_buf), "%s · %s", ws.CityName(),
+                     WeatherService::CodeToText(snap.code));
         } else {
-            snprintf(net_buf, sizeof(net_buf), "%s未连接", prefix);
+            snprintf(city_buf, sizeof(city_buf), "%s", ws.CityName());
         }
-        if (strcmp(lv_label_get_text(net_state_label_), net_buf) != 0) {
-            lv_label_set_text(net_state_label_, net_buf);
-        }
-        lv_obj_set_style_text_color(net_state_label_,
-                                    lv_color_hex(wifi.IsConnected() ? kColorOk : wifi_color),
-                                    LV_PART_MAIN);
-    }
-
-    if (net_ip_label_ != nullptr) {
-        // The card is narrow (~114px inner): show the bare address, no "IP "
-        // prefix, so the value never has to be ellipsised.
-        static char ip_buf[32];
-        std::string ip = wifi.IsConnected() ? wifi.GetIpAddress() : std::string();
-        snprintf(ip_buf, sizeof(ip_buf), "%s", ip.c_str());
-        if (strcmp(lv_label_get_text(net_ip_label_), ip_buf) != 0) {
-            lv_label_set_text(net_ip_label_, ip_buf);
+        if (strcmp(last_city_, city_buf) != 0) {
+            snprintf(last_city_, sizeof(last_city_), "%s", city_buf);
+            lv_label_set_text(city_label_, city_buf);
         }
     }
 
-    // ---- Lamp: software command state only -----------------------------
-    if (lamp_state_label_ != nullptr && lamp_state_getter_) {
-        bool on = lamp_state_getter_();
-        if (!last_lamp_state_valid_ || on != last_lamp_state_) {
-            last_lamp_state_ = on;
-            last_lamp_state_valid_ = true;
-            lv_label_set_text(lamp_state_label_, on ? "软件指令：开" : "软件指令：关");
-            lv_obj_set_style_text_color(lamp_state_label_, lv_color_hex(on ? kColorOk : kColorMuted),
+    if (weather_icon_ != nullptr) {
+        int key = has ? snap.code : -1;
+        if (key != last_icon_code_) {
+            last_icon_code_ = key;
+            if (has) {
+                lv_image_set_src(weather_icon_, WeatherService::CodeToIcon(snap.code));
+                lv_obj_remove_flag(weather_icon_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(weather_icon_, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
+    if (temp_label_ != nullptr) {
+        char temp_buf[12];
+        if (has) {
+            snprintf(temp_buf, sizeof(temp_buf), "%d°",
+                     static_cast<int>(lroundf(snap.temperature_c)));
+        } else {
+            snprintf(temp_buf, sizeof(temp_buf), "--°");
+        }
+        if (strcmp(last_temp_, temp_buf) != 0) {
+            snprintf(last_temp_, sizeof(last_temp_), "%s", temp_buf);
+            lv_label_set_text(temp_label_, temp_buf);
+            lv_obj_set_style_text_color(temp_label_, lv_color_hex(has ? kColorText : kColorAttr),
                                         LV_PART_MAIN);
         }
     }
 
-    // ---- Footer message lifetime ---------------------------------------
-    if (!message_is_idle_ && message_label_ != nullptr) {
-        uint32_t elapsed = lv_tick_get() - message_set_at_ms_;
-        if (elapsed >= message_ttl_ms_) {
-            SetFooterIdle();
+    if (updated_label_ != nullptr) {
+        char upd_buf[16];
+        if (has) {
+            struct tm tm_upd = {};
+            localtime_r(&snap.fetched_at, &tm_upd);
+            snprintf(upd_buf, sizeof(upd_buf), "%02d:%02d 更新", tm_upd.tm_hour, tm_upd.tm_min);
+        } else {
+            snprintf(upd_buf, sizeof(upd_buf), "无天气数据");
+        }
+        if (strcmp(last_updated_, upd_buf) != 0) {
+            snprintf(last_updated_, sizeof(last_updated_), "%s", upd_buf);
+            lv_label_set_text(updated_label_, upd_buf);
         }
     }
-
-    CheckCjkFont();
 }
 
-void St7789HomeDisplay::SetFooterMessage(const char* text, uint32_t ttl_ms) {
-    if (message_label_ == nullptr || text == nullptr) {
+void St7789HomeDisplay::RefreshIndoor() {
+    if (indoor_temp_ == nullptr || indoor_humi_ == nullptr) {
+        return;
+    }
+    float t = 0.0f;
+    float h = 0.0f;
+    bool ok = temp_humidity_getter_ ? temp_humidity_getter_(&t, &h) : false;
+
+    float t_shown = ok ? t : -999.0f;
+    float h_shown = ok ? h : -999.0f;
+    if (ok && t_shown == last_indoor_t_ && h_shown == last_indoor_h_) {
+        return;
+    }
+    last_indoor_t_ = t_shown;
+    last_indoor_h_ = h_shown;
+
+    char buf[12];
+    if (ok) {
+        snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(t));
+    } else {
+        snprintf(buf, sizeof(buf), "--");
+    }
+    lv_label_set_text(indoor_temp_, buf);
+    lv_obj_align(indoor_temp_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align_to(indoor_temp_unit_, indoor_temp_, LV_ALIGN_OUT_RIGHT_BOTTOM, 3, -8);
+
+    if (ok) {
+        snprintf(buf, sizeof(buf), "%d", static_cast<int>(lroundf(h)));
+    } else {
+        snprintf(buf, sizeof(buf), "--");
+    }
+    lv_label_set_text(indoor_humi_, buf);
+    lv_obj_align(indoor_humi_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align_to(indoor_humi_unit_, indoor_humi_, LV_ALIGN_OUT_RIGHT_BOTTOM, 3, -8);
+
+    lv_obj_set_style_text_color(indoor_temp_, lv_color_hex(ok ? kColorText : kColorAttr),
+                                LV_PART_MAIN);
+    lv_obj_set_style_text_color(indoor_humi_, lv_color_hex(ok ? kColorText : kColorAttr),
+                                LV_PART_MAIN);
+}
+
+void St7789HomeDisplay::RefreshLamp() {
+    if (band_ == nullptr) {
+        return;
+    }
+    bool on = lamp_state_getter_ ? lamp_state_getter_() : false;
+    if (lamp_valid_ && on == lamp_on_) {
+        return;
+    }
+    lamp_valid_ = true;
+    lamp_on_ = on;
+
+    if (on) {
+        // 暖色光带：左亮右沉的水平渐变 + 同色外发光，模拟灯带点亮
+        lv_obj_set_style_bg_color(band_, lv_color_hex(kColorBandOnCore), LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_color(band_, lv_color_hex(kColorBandOnTail), LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_dir(band_, LV_GRAD_DIR_HOR, LV_PART_MAIN);
+        lv_obj_set_style_shadow_color(band_, lv_color_hex(kColorBandOnCore), LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(band_, 14, LV_PART_MAIN);
+        lv_obj_set_style_shadow_spread(band_, 0, LV_PART_MAIN);
+        lv_obj_set_style_shadow_opa(band_, LV_OPA_60, LV_PART_MAIN);
+        lv_obj_set_style_shadow_ofs_y(band_, -1, LV_PART_MAIN);
+    } else {
+        // 熄灭：低饱和灰，无渐变、无发光
+        lv_obj_set_style_bg_color(band_, lv_color_hex(kColorBandOff), LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_dir(band_, LV_GRAD_DIR_NONE, LV_PART_MAIN);
+        lv_obj_set_style_shadow_opa(band_, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(band_, 0, LV_PART_MAIN);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 通知（占用日期位，带 TTL）
+// ---------------------------------------------------------------------------
+
+void St7789HomeDisplay::ShowNote(const char* text, uint32_t ttl_ms) {
+    if (date_label_ == nullptr || text == nullptr) {
         return;
     }
     if (ttl_ms < kMinMessageTtlMs) {
@@ -463,23 +543,26 @@ void St7789HomeDisplay::SetFooterMessage(const char* text, uint32_t ttl_ms) {
     } else if (ttl_ms > kMaxMessageTtlMs) {
         ttl_ms = kMaxMessageTtlMs;
     }
-    message_ttl_ms_ = ttl_ms;
-    message_set_at_ms_ = lv_tick_get();
-    message_is_idle_ = false;
-    lv_label_set_text(message_label_, text);
-    lv_obj_set_style_text_color(message_label_, lv_color_hex(kColorText), LV_PART_MAIN);
+    snprintf(note_text_, sizeof(note_text_), "%s", text);
+    note_ttl_ms_ = ttl_ms;
+    note_set_at_ms_ = lv_tick_get();
+    note_active_ = true;
+    lv_label_set_text(date_label_, note_text_);
+    lv_obj_set_style_text_color(date_label_, lv_color_hex(kColorText), LV_PART_MAIN);
+    // 通知文本变了，强制下次刷新重写日期
+    last_date_[0] = '\0';
 }
 
-void St7789HomeDisplay::SetFooterIdle() {
-    if (message_label_ == nullptr) {
-        return;
-    }
-    message_is_idle_ = true;
-    lv_label_set_text(message_label_, kIdleMessage);
-    lv_obj_set_style_text_color(message_label_, lv_color_hex(kColorMuted), LV_PART_MAIN);
-    // Proof that a transient notification did not become permanent state.
-    ESP_LOGI(TAG, "footer message expired, back to idle");
+void St7789HomeDisplay::EndNote() {
+    note_active_ = false;
+    note_text_[0] = '\0';
+    last_date_[0] = '\0';  // 让 RefreshClock 重新写入日期
+    ESP_LOGI(TAG, "notification expired, restored date line");
 }
+
+// ---------------------------------------------------------------------------
+// Display 覆盖
+// ---------------------------------------------------------------------------
 
 void St7789HomeDisplay::ApplyDarkTheme() {
     auto& theme_manager = LvglThemeManager::GetInstance();
@@ -489,65 +572,16 @@ void St7789HomeDisplay::ApplyDarkTheme() {
     }
 }
 
-const char* St7789HomeDisplay::DeviceStateText(DeviceState state) const {
-    switch (state) {
-        case kDeviceStateUnknown:
-            return "未知";
-        case kDeviceStateStarting:
-            return "启动中";
-        case kDeviceStateWifiConfiguring:
-            return "配网中";
-        case kDeviceStateIdle:
-            return "空闲";
-        case kDeviceStateConnecting:
-            return "连接中";
-        case kDeviceStateListening:
-            return "聆听中";
-        case kDeviceStateSpeaking:
-            return "说话中";
-        case kDeviceStateUpgrading:
-            return "升级中";
-        case kDeviceStateActivating:
-            return "激活中";
-        case kDeviceStateAudioTesting:
-            return "音频测试";
-        case kDeviceStateFatalError:
-            return "错误";
-        default:
-            return "未知";
-    }
-}
-
-uint32_t St7789HomeDisplay::DeviceStateColor(DeviceState state) const {
-    switch (state) {
-        case kDeviceStateListening:
-        case kDeviceStateSpeaking:
-            return kColorAccent;
-        case kDeviceStateFatalError:
-            return kColorDanger;
-        case kDeviceStateWifiConfiguring:
-        case kDeviceStateConnecting:
-        case kDeviceStateStarting:
-        case kDeviceStateActivating:
-        case kDeviceStateUpgrading:
-            return kColorWarn;
-        default:
-            return kColorText;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Display overrides
-// ---------------------------------------------------------------------------
-
 void St7789HomeDisplay::SetStatus(const char* status) {
     if (status == nullptr) {
         return;
     }
     DisplayLockGuard lock(this);
-    // Statuses are events, not permanent state: expire them like notifications.
-    SetFooterMessage(status, kDefaultMessageTtlMs);
     ESP_LOGI(TAG, "status: %s", status);
+    if (IsStateEcho(status)) {
+        return;  // 底部语音槽已经在显示同一状态
+    }
+    ShowNote(status, kDefaultMessageTtlMs);
 }
 
 void St7789HomeDisplay::ShowNotification(const char* notification, int duration_ms) {
@@ -556,50 +590,26 @@ void St7789HomeDisplay::ShowNotification(const char* notification, int duration_
     }
     DisplayLockGuard lock(this);
     uint32_t ttl = (duration_ms > 0) ? static_cast<uint32_t>(duration_ms) : kDefaultMessageTtlMs;
-    SetFooterMessage(notification, ttl);
+    ShowNote(notification, ttl);
     ESP_LOGI(TAG, "notification: %s", notification);
 }
 
 void St7789HomeDisplay::SetChatMessage(const char* role, const char* content) {
-    if (role == nullptr || content == nullptr) {
-        return;
+    // 首页不显示对话内容（用户明确要求：不要显示"我说了什么/它说了什么"）。
+    // 只保留串口日志，便于排查；LCD 上不创建任何字幕控件。
+    if (role != nullptr && content != nullptr) {
+        ESP_LOGI(TAG, "chat[%s]: %s", role, content);
     }
-    DisplayLockGuard lock(this);
-
-    // Keep the footer to a single short line: cut on a UTF-8 boundary.
-    constexpr size_t kMaxBytes = 60;
-    char text[kMaxBytes + 1];
-    size_t len = strlen(content);
-    if (len > kMaxBytes) {
-        len = kMaxBytes;
-        // Do not split a multi-byte sequence.
-        while (len > 0 && (static_cast<unsigned char>(content[len]) & 0xC0) == 0x80) {
-            --len;
-        }
-    }
-    memcpy(text, content, len);
-    text[len] = '\0';
-
-    static char msg_buf[96];
-    const char* prefix = "";
-    if (strcmp(role, "assistant") == 0) {
-        prefix = "小智：";
-    } else if (strcmp(role, "user") == 0) {
-        prefix = "我：";
-    }
-    snprintf(msg_buf, sizeof(msg_buf), "%s%s", prefix, text);
-    SetFooterMessage(msg_buf, 10000);
 }
 
 void St7789HomeDisplay::SetEmotion(const char* emotion) {
-    // The home panel has no emoji layer; emotions are intentionally not rendered.
+    // 首页没有表情层
     (void)emotion;
 }
 
 void St7789HomeDisplay::UpdateStatusBar(bool update_all) {
-    // Intentionally NOT calling the base implementation: LvglDisplay::
-    // UpdateStatusBar() writes a "HH:MM" clock into the status label, and this
-    // UI must never display a time it cannot verify.
+    // 不调用基类实现：基类会向状态标签写 "HH:MM" 时钟，
+    // 而本类自己按真实时间渲染，避免出现两份时间或未同步时的假时钟。
     (void)update_all;
     RefreshStates();
 }

@@ -10,6 +10,7 @@
 #include "led/single_led.h"
 #include "assets/lang_config.h"
 #include "aht20_sensor.h"
+#include "display/home_weather.h"
 
 #include <esp_log.h>
 #include <esp_lcd_panel_io.h>
@@ -17,6 +18,7 @@
 #include <esp_lcd_panel_vendor.h>
 #include <driver/spi_common.h>
 #include <driver/spi_master.h>
+#include <esp_timer.h>
 
 #include <memory>
 
@@ -29,6 +31,12 @@ private:
     Button volume_up_button_;
     Button volume_down_button_;
     AHT20Sensor aht20_sensor_;
+    // AHT20 为 GPIO bit-bang，单次测量约几十毫秒，不能每个 LVGL 帧都读。
+    // 这里做 10 秒节流 + 缓存（与室外天气同节奏），屏上是最近一次成功测量值。
+    int64_t aht20_last_read_ms_ = 0;
+    float aht20_last_t_ = 0.0f;
+    float aht20_last_h_ = 0.0f;
+    bool aht20_cache_valid_ = false;
     Display* display_ = nullptr;
     std::unique_ptr<LampController> lamp_;
 
@@ -94,7 +102,47 @@ private:
         display_ = new St7789HomeDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT,
                                          DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X,
                                          DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY,
-                                         [this]() { return lamp_ != nullptr && lamp_->power(); });
+                                         [this]() { return lamp_ != nullptr && lamp_->power(); },
+                                         [this](float* t, float* h) { return ReadIndoorClimate(t, h); });
+    }
+
+    /**
+     * 供 UI 读取室内温湿度（AHT20）。
+     * 5 秒节流：bit-bang 测量会占用几十毫秒，不能按 LVGL 帧率调用。
+     * 返回 false 时 UI 显示 "--"，绝不返回编造数值。
+     */
+    bool ReadIndoorClimate(float* temperature_c, float* humidity) {
+        if (temperature_c == nullptr || humidity == nullptr) {
+            return false;
+        }
+        if (!aht20_sensor_.isAvailable()) {
+            return false;
+        }
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (now_ms - aht20_last_read_ms_ >= 10000) {
+            aht20_last_read_ms_ = now_ms;
+            if (aht20_sensor_.update()) {
+                aht20_last_t_ = aht20_sensor_.getTemperature();
+                aht20_last_h_ = aht20_sensor_.getHumidity();
+                aht20_cache_valid_ = true;
+            }
+        }
+        if (!aht20_cache_valid_) {
+            return false;
+        }
+        *temperature_c = aht20_last_t_;
+        *humidity = aht20_last_h_;
+        return true;
+    }
+
+    /**
+     * 本机为插电常供，Wi-Fi 始终使用最高性能档（WIFI_PS_NONE，不省电）。
+     * application.cc 会在 idle/说话 之间反复请求 LOW_POWER，这里统一改成 PERFORMANCE，
+     * 否则省电窗口会拖慢 TLS 握手与 10 秒一次的天气刷新。
+     */
+    void SetPowerSaveLevel(PowerSaveLevel level) override {
+        (void)level;
+        WifiBoard::SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
     }
 
     void InitializeButtons() {
@@ -176,6 +224,12 @@ private:
             ESP_LOGE(TAG, "AHT20 sensor init failed");
             // 不 return：工具仍然注册，回调时会尝试恢复
         }
+
+        // [Eliya's Mind] 室外天气（Open-Meteo）
+        // 城市与经纬度必须在 config.h 中显式配置，不做 IP 定位、不预置虚构城市；
+        // 未配置时 UI 显示“城市待配置”，且不会发起请求。
+        WeatherService::GetInstance().Start(WEATHER_CITY_NAME, WEATHER_LATITUDE,
+                                            WEATHER_LONGITUDE);
 
         // 注册 MCP 工具：AI 通过此工具查询温湿度
         auto& mcp_server = McpServer::GetInstance();

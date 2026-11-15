@@ -77,6 +77,15 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
+// [Eliya's Mind] 室外天气位置（Open-Meteo）
+// 用户明确指定的位置：成都市郫都区。不做 IP 定位、不自动推断。
+// 若留空/置 0，UI 显示“城市待配置”且不发起任何网络请求。
+// 注意：设备中文字库为 6845 字的 common 子集，不含"郫"(U+90EB)，
+// 因此显示名用"成都"；经纬度仍为郫都区，数据本身是郫都区的天气。
+#define WEATHER_CITY_NAME  "成都"
+#define WEATHER_LATITUDE   30.8106
+#define WEATHER_LONGITUDE  103.8878
+
 // [Eliya's Mind] AHT20 温湿度传感器
 // 使用 GPIO8/9 软件模拟 I2C（bit-bang），与 TFT 的 SPI(GPIO10-14) 及音频 I2S 分离
 #define AHT20_SDA_PIN GPIO_NUM_8
