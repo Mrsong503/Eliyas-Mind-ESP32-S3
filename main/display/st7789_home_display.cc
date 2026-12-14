@@ -234,11 +234,11 @@ void St7789HomeDisplay::BuildHomeUi() {
     lv_obj_center(weather_icon_);
     lv_obj_add_flag(weather_icon_, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t* temp_slot = MakeSlot(root_, 238, 30, 66, 54);
+    lv_obj_t* temp_slot = MakeSlot(root_, 238, 26, 66, 52);
     temp_label_ = MakeLabel(temp_slot, &lv_font_montserrat_36, kColorText);
     lv_obj_align(temp_label_, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    lv_obj_t* upd_slot = MakeSlot(root_, 194, 86, 110, 18);
+    lv_obj_t* upd_slot = MakeSlot(root_, 194, 88, 110, 18);
     updated_label_ = MakeLabel(upd_slot, &lv_font_montserrat_14, kColorMuted);
     lv_obj_align(updated_label_, LV_ALIGN_RIGHT_MID, 0, 0);
 
@@ -247,7 +247,9 @@ void St7789HomeDisplay::BuildHomeUi() {
     lv_obj_set_pos(card_, 12, 120);
     lv_obj_set_size(card_, 296, 84);
     lv_obj_set_style_radius(card_, 14, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(card_, lv_color_hex(kColorCard), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card_, lv_color_hex(kColorCardTop), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_color(card_, lv_color_hex(kColorCard), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_dir(card_, LV_GRAD_DIR_VER, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(card_, lv_color_hex(kColorCardBorder), LV_PART_MAIN);
     lv_obj_set_style_border_width(card_, 1, LV_PART_MAIN);
@@ -290,8 +292,8 @@ void St7789HomeDisplay::BuildHomeUi() {
     // ---------------- 4) 底部灯带（圆角胶囊，无文字） ----------------
     // 只用颜色表达灯的状态：开灯 = 暖色光带（亮芯渐变 + 外发光），关灯 = 灰色。
     band_ = lv_obj_create(root_);
-    lv_obj_set_pos(band_, 16, 214);
-    lv_obj_set_size(band_, 288, 14);
+    lv_obj_set_pos(band_, 16, 218);
+    lv_obj_set_size(band_, 288, 8);
     // 两端全圆角（LV_RADIUS_CIRCLE 会自动取 min(w,h)/2），做出胶囊感
     lv_obj_set_style_radius(band_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_border_width(band_, 0, LV_PART_MAIN);
@@ -512,15 +514,16 @@ void St7789HomeDisplay::RefreshLamp() {
     lamp_on_ = on;
 
     if (on) {
-        // 暖色光带：左亮右沉的水平渐变 + 同色外发光，模拟灯带点亮
+        // 竖直渐变：上沿最亮、往下逐渐变深，像一根被点亮的灯管（正面看亮度衰减）；
+        // 外加同色柔和光晕，让光"溢"到周围背景上。
         lv_obj_set_style_bg_color(band_, lv_color_hex(kColorBandOnCore), LV_PART_MAIN);
         lv_obj_set_style_bg_grad_color(band_, lv_color_hex(kColorBandOnTail), LV_PART_MAIN);
-        lv_obj_set_style_bg_grad_dir(band_, LV_GRAD_DIR_HOR, LV_PART_MAIN);
-        lv_obj_set_style_shadow_color(band_, lv_color_hex(kColorBandOnCore), LV_PART_MAIN);
-        lv_obj_set_style_shadow_width(band_, 14, LV_PART_MAIN);
-        lv_obj_set_style_shadow_spread(band_, 0, LV_PART_MAIN);
-        lv_obj_set_style_shadow_opa(band_, LV_OPA_60, LV_PART_MAIN);
-        lv_obj_set_style_shadow_ofs_y(band_, -1, LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_dir(band_, LV_GRAD_DIR_VER, LV_PART_MAIN);
+        lv_obj_set_style_shadow_color(band_, lv_color_hex(kColorBandOnGlow), LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(band_, 26, LV_PART_MAIN);
+        lv_obj_set_style_shadow_spread(band_, 1, LV_PART_MAIN);
+        lv_obj_set_style_shadow_opa(band_, LV_OPA_80, LV_PART_MAIN);
+        lv_obj_set_style_shadow_ofs_y(band_, 3, LV_PART_MAIN);
     } else {
         // 熄灭：低饱和灰，无渐变、无发光
         lv_obj_set_style_bg_color(band_, lv_color_hex(kColorBandOff), LV_PART_MAIN);

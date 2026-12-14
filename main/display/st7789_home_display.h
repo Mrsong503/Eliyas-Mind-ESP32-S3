@@ -103,17 +103,19 @@ private:
 
     // ---- 配色 ----
     static constexpr uint32_t kColorBackground = 0x0A0E13;
-    static constexpr uint32_t kColorCard = 0x10161E;
-    static constexpr uint32_t kColorCardBorder = 0x1B2430;
+    static constexpr uint32_t kColorCard = 0x0D1319;      // 卡片底色（渐变下沿）
+    static constexpr uint32_t kColorCardTop = 0x141B24;   // 卡片顶部（渐变上沿）
+    static constexpr uint32_t kColorCardBorder = 0x1E2733;
     static constexpr uint32_t kColorText = 0xF2F6FA;
     static constexpr uint32_t kColorSub = 0x7D8B9C;
     static constexpr uint32_t kColorMuted = 0x4E5A6A;
     static constexpr uint32_t kColorAttr = 0x3A4452;
     static constexpr uint32_t kColorAccent = 0x4C8DFF;
     // 灯带：开灯 = 暖色光带（亮芯 + 渐变 + 外发光），关灯 = 低饱和灰
-    static constexpr uint32_t kColorBandOnCore = 0xF4C766;
-    static constexpr uint32_t kColorBandOnTail = 0xC07C22;
-    static constexpr uint32_t kColorBandOff = 0x252C35;
+    static constexpr uint32_t kColorBandOnCore = 0xFFD083;  // 灯管上沿
+    static constexpr uint32_t kColorBandOnTail = 0xB8701C;  // 灯管下沿
+    static constexpr uint32_t kColorBandOnGlow = 0xF0B44A;  // 外溢光晕
+    static constexpr uint32_t kColorBandOff = 0x1B222B;     // 熄灭：略带蓝的深灰
 
     void BuildHomeUi();
     void RefreshStates();
