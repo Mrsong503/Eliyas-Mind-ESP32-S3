@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "filename": "Eliya_Carrier.kicad_pro",
+    "version": 1
+  },
+  "boards": [],
+  "sheets": [],
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  }
+}

@@ -1,0 +1,11 @@
+(footprint "carrier:MECH_MOD_DEVKITC1"
+  (version 20221018)
+  (generator "eliyahand")
+  (layer "F.Cu")
+  (descr "mechanical outline only - NOT a real footprint: ESP32-S3-DevKitC-1 开发板（插座安装）")
+  (attr exclude_from_pos_files exclude_from_bom)
+  (fp_text reference "MECH**" (at 12.70 -1.00) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "ESP32-S3-DevKitC-1 开发板（插座安装）" (at 12.70 64.00) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_rect (start 0 0) (end 25.40 63.00) (stroke (width 0.15) (type dash)) (fill (type none)) (layer "F.SilkS") (uuid "7d7a0af7-090a-4c05-86f0-987f2482e40e"))
+  (fp_rect (start -0.5 -0.5) (end 25.90 63.50) (stroke (width 0.05) (type default)) (fill (type none)) (layer "F.CrtYd") (uuid "9a9bdf60-133a-42ca-9fd7-04aa5bf63290"))
+)

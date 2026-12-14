@@ -1,0 +1,11 @@
+(footprint "carrier:MECH_MOD_AHT20"
+  (version 20221018)
+  (generator "eliyahand")
+  (layer "F.Cu")
+  (descr "mechanical outline only - NOT a real footprint: AHT20 温湿度模块（4 pin）")
+  (attr exclude_from_pos_files exclude_from_bom)
+  (fp_text reference "MECH**" (at 7.75 -1.00) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "AHT20 温湿度模块（4 pin）" (at 7.75 21.00) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_rect (start 0 0) (end 15.50 20.00) (stroke (width 0.15) (type dash)) (fill (type none)) (layer "F.SilkS") (uuid "cb510505-93db-425a-af84-82ddef95fe37"))
+  (fp_rect (start -0.5 -0.5) (end 16.00 20.50) (stroke (width 0.05) (type default)) (fill (type none)) (layer "F.CrtYd") (uuid "1be635db-eec7-4ae5-aab6-645a11b8946a"))
+)

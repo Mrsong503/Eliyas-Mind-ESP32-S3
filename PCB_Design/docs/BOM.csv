@@ -1,0 +1,12 @@
+ref,value,package,qty,note
+"Conn_1x08_P2.54mm","1x08 female header","THT,2.54mm",1,"J2"
+"Conn_1x04_P2.54mm","1x04 female header","THT,2.54mm",2,"J3M J8"
+"Conn_1x06_P2.54mm","1x06 female header","THT,2.54mm",1,"J4"
+"Conn_1x07_P2.54mm","1x07 female header","THT,2.54mm",1,"J5"
+"Conn_1x03_P2.54mm","1x03 female header","THT,2.54mm",1,"J7"
+"Conn_1x22_P2.54mm","1x22 female header","THT,2.54mm",2,"J1 J9"
+"R1","10k","0805",1,"GPIO18 下拉（是否安装待定）"
+"C1","100nF","0805",1,"3V3 去耦"
+"C2","100nF","0805",1,"3V3 去耦"
+"C3","100nF","0805",1,"3V3 去耦"
+"C4","100nF","0805",1,"3V3 去耦"
