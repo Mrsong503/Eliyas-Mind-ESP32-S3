@@ -1,448 +1,237 @@
 # Eliya's Mind
 
-**An ESP32-S3 AI voice desktop terminal — custom carrier board, desk-weather dashboard, and voice-controlled home automation.**
+> 基于 ESP32-S3 的 AI 桌面语音助手
 
-<p>
-<img alt="target" src="https://img.shields.io/badge/target-ESP32--S3-000000">
-<img alt="idf" src="https://img.shields.io/badge/ESP--IDF-5.5.5-9b2d20">
-<img alt="lvgl" src="https://img.shields.io/badge/LVGL-9.5-1f6feb">
-<img alt="license" src="https://img.shields.io/badge/license-MIT-2ea44f">
-</p>
+Eliya's Mind 是一个基于 ESP32-S3 的个人嵌入式 AI 桌面助手项目。项目以桌面语音交互终端为核心，把 AI 语音对话、音频采集与播放、环境感知、Wi-Fi 网络通信、TFT 显示交互和 MCP 工具扩展整合到一套独立硬件中。
 
-Eliya's Mind is a graduation project that turns an ESP32-S3 dev board into a small always-on desk
-terminal. It listens for a wake word, talks through the XiaoZhi cloud assistant, renders a
-weather-and-climate dashboard on a 2.4" SPI TFT, and controls a mains lamp through a relay that is
-driven by an MCP tool — so the language model can switch the light on by voice and read the real
-GPIO state back.
-
-Everything here was built against real hardware: the firmware was flashed to an ESP32-S3-DevKitC-1,
-the carrier PCB was designed, fabricated and assembled, and every function listed under
-[Functional Verification](#11-functional-verification) was confirmed on the device, not simulated.
-
-> **Status:** firmware and dashboard complete; carrier board Rev A fabricated and brought up.
-> Rev A revealed three mechanical issues that are already corrected in the current schematic —
-> see [PCB Design](#6-pcb-design). No credentials, keys or personal data are stored in this repository.
+这是一个**长期迭代的个人产品项目**，不是一次性的课程作业。目标不是完成某一项具体任务，而是持续构建一个真正能放在桌面上使用、可继续扩展的 AI 助手。
 
 ---
 
-## Table of Contents
+## 1. 项目定位 🎯
 
-1. [Project Overview](#1-project-overview)
-2. [Features](#2-features)
-3. [Hardware Architecture](#3-hardware-architecture)
-4. [Hardware Components](#4-hardware-components)
-5. [GPIO Pin Mapping](#5-gpio-pin-mapping)
-6. [PCB Design](#6-pcb-design)
-7. [Wiring and Connections](#7-wiring-and-connections)
-8. [Firmware Environment](#8-firmware-environment)
-9. [Build and Flash Instructions](#9-build-and-flash-instructions)
-10. [Configuration Instructions](#10-configuration-instructions)
-11. [Functional Verification](#11-functional-verification)
-12. [Project Structure](#12-project-structure)
-13. [Future Improvements](#13-future-improvements)
-14. [License and Attribution](#14-license-and-attribution)
+Eliya's Mind 的定位是**桌面 AI 助手**，毕业设计只是它的一个功能扩展分支。
 
----
+核心方向：
 
-## 1. Project Overview
+- 🗣️ AI 语音助手与自然语言交互
+- 🧠 ESP32-S3 嵌入式软硬件开发
+- 🎧 音频采集、处理与语音播放
+- 📶 Wi-Fi 联网与云端 AI 服务交互
+- 🌡️ 温湿度等环境信息采集
+- 🖥️ TFT 显示与桌面信息交互
+- 🧩 MCP 工具扩展与设备能力集成
 
-Most hobby voice assistants stop at "it answers when you talk to it". This project tries to close the
-loop: **voice → intent → physical action → verified state → spoken confirmation**, with the state
-shown on a display that is readable across a desk.
+智能家居控制（继电器、外部 LED 演示负载、专用载板 PCB）属于**扩展方向**，不是整个项目的定义。相关代码和资料保留在项目中，但 README 主体介绍的是桌面助手本身。
 
-The design has three layers.
+> 📌 当前 GitHub 默认分支名为 `graduation-final`，这是历史沿革形成的分支命名；**仓库所代表的项目仍是 Eliya's Mind 桌面 AI 助手**。分支关系见第 7 节。
 
-| Layer | What it does | Where it lives |
+## 2. 核心功能 ✨
+
+### 🗣️ AI 语音交互
+
+基于 [XiaoZhi](https://github.com/78/xiaozhi-esp32) 语音交互框架实现桌面端语音助手：离线唤醒词（ESP-SR AFE）、语音上传、云端大模型对话、语音合成播放。唤醒与会话控制使用板载按键。
+
+### 🎧 音频系统
+
+- **输入**：INMP441 数字麦克风（I2S），L/R 接地选择左声道
+- **输出**：MAX98357A I2S 功放驱动 4Ω / 3W 扬声器
+- 采用 simplex I2S，麦克风与功放各自占用独立外设
+
+### 📶 网络连接
+
+ESP32-S3 通过 Wi-Fi 接入网络，支撑语音服务的 MQTT / WebSocket 通信与 HTTP 天气请求。Wi-Fi 凭据在运行时配网写入 NVS，**仓库中不含任何账号或密钥**。
+
+### 🌡️ 环境感知
+
+板载 AHT20 温湿度传感器，通过 GPIO8 / GPIO9 软件模拟 I²C 读取，并通过 MCP 工具 `self.sensor.get_temperature_humidity` 向语音助手提供实时室内温湿度查询。
+
+### 🖥️ 桌面显示
+
+2.4 英寸 ST7789 TFT，320×240 横屏，SPI 驱动。当前首页是 Desk Weather 风格的单页仪表盘：
+
+- 48px 时钟与日期星期（时间来自云端授时，未同步时显示 `--:--`，不伪造时间）
+- 城市、天气图标、室外温度与数据更新时间（数据来自 Open-Meteo）
+- 室内温湿度卡片，明确标注数据来源为 AHT20
+- 底部一条圆角灯带，用暖色/灰色表达灯光状态，不显示任何文字
+
+> 显示层代码：`main/display/st7789_home_display.*`。早期版本曾在屏幕上输出对话字幕，已按实际使用需求移除。
+
+### 🧩 可扩展工具能力
+
+通过 MCP 机制向模型暴露设备能力，当前已注册 7 个工具，其中包括：
+
+| 工具 | 能力 | 归属 |
 |---|---|---|
-| **Voice & cloud** | Wake word, audio streaming, ASR/LLM/TTS through the XiaoZhi service, MCP tool calling | XiaoZhi firmware base + this repo's board configuration |
-| **Local UI** | 320×240 desk dashboard: clock, outdoor weather, indoor AHT20 climate, lamp light-bar | `main/display/st7789_home_display.*`, `main/display/home_weather.*` |
-| **Actuation** | GPIO18 → relay → lamp, exposed as MCP tools with write-then-readback verification | `main/boards/common/lamp_controller.h` |
+| `self.sensor.get_temperature_humidity` | 读取 AHT20 温湿度 | 主项目 |
+| `self.audio_speaker.set_volume` | 音量控制 | 主项目 |
+| `self.lamp.get_state` / `turn_on` / `turn_off` | 灯光状态与开关 | 毕业设计扩展（继电器） |
 
-Two engineering decisions shaped the rest of the project:
+## 3. 硬件组成 🔧
 
-- **The display is a dashboard, not a chat log.** An early build printed every utterance on screen;
-  it was removed because a desk device that shows a transcript is noise. The UI shows only what is
-  true right now, and a single warm light-bar conveys lamp state without a word of text.
-- **A command is not a state.** Writing `1` to a GPIO proves nothing, so every lamp command is
-  followed by a read-back of the same pin, and the software state is only committed if the pin
-  actually reads back. This caught a real bug: with `GPIO_MODE_OUTPUT` the input path is disabled and
-  `gpio_get_level()` always returns 0, so the very first version reported "failed" while the lamp was
-  physically on. Fixing it required `GPIO_MODE_INPUT_OUTPUT` plus a short retry window (see
-  `lamp_controller.h`).
+| 硬件 | 功能 |
+|---|---|
+| **ESP32-S3 DevKitC-1**（16MB Flash / 8MB PSRAM） | 主控及 Wi-Fi 通信 |
+| **INMP441** | I2S 数字麦克风 |
+| **MAX98357A** | I2S 音频功放 |
+| 4Ω / 3W 扬声器 | 语音输出 |
+| **AHT20** | 温湿度采集 |
+| **ST7789 TFT LCD**（2.4"，320×240 横屏） | 桌面信息显示 |
+| 按键（BOOT / TOUCH / VOL±） | 会话、按键通话与音量 |
+| 外置继电器模块 + 演示 LED | 灯光控制扩展（毕业设计分支） |
 
-## 2. Features
+### GPIO 对照表
 
-**Voice interaction**
-- Offline wake word (ESP-SR AFE), then full-duplex conversation through the XiaoZhi assistant.
-- Push-to-talk on the touch button; BOOT button starts/stops a session and doubles as the
-  provisioning trigger.
-- Seven MCP tools exposed to the model, including lamp control and indoor climate readings.
+依据当前 `main/boards/bread-compact-wifi/config.h` 与板级初始化代码核对：
 
-**Desk dashboard (LVGL 9.5, 320×240 landscape)**
-- 48 px clock from the cloud time sync, with the date and weekday underneath. If the clock has never
-  been synchronised the field shows `--:--` and "time not synced" — the firmware never draws a fake time.
-- Outdoor conditions from Open-Meteo: city label, 40×40 weather glyph, temperature, and the age of
-  the reading.
-- Indoor temperature and humidity from the on-board AHT20, isolated in its own card and labelled with
-  its source so it can never be confused with the outdoor value.
-- Bottom light-bar: a thin rounded strip that is matte grey when the lamp is off and a warm,
-  glow-spilling gradient when it is on. No text, no status bar, no chat transcript.
+| GPIO | 网络标签 | 连接 | 用途 |
+|---:|---|---|---|
+| 4 | `MIC_SCK` | INMP441 `SCK` | 麦克风位时钟 |
+| 5 | `MIC_WS` | INMP441 `WS` | 麦克风字选择 |
+| 6 | `MIC_SD` | INMP441 `SD` | 麦克风数据 |
+| 8 | `AHT_SDA` | AHT20 `SDA` | I²C 数据 |
+| 9 | `AHT_SCL` | AHT20 `SCL` | I²C 时钟 |
+| 10 | `LCD_CS` | ST7789 `CS` | SPI 片选 |
+| 11 | `LCD_MOSI` | ST7789 `SDA` | SPI 数据 |
+| 12 | `LCD_SCLK` | ST7789 `SCL` | SPI 时钟 |
+| 13 | `LCD_DC` | ST7789 `DC` | 数据/命令 |
+| 14 | `LCD_RES` | ST7789 `RES` | 复位 |
+| 15 | `SPK_BCLK` | MAX98357A `BCLK` | 功放位时钟 |
+| 16 | `SPK_LRC` | MAX98357A `LRC` | 功放字选择 |
+| 17 | `SPK_DIN` | MAX98357A `DIN` | 功放数据 |
+| 18 | `RELAY_IN` | 继电器 `IN` | 灯光扩展 |
+| 0 / 47 / 40 / 39 | — | 板载按键 | 会话 / 按键通话 / 音量 |
+| 48 | — | 板载 RGB LED | 状态指示 |
 
-**Actuation**
-- `self.lamp.turn_on` / `self.lamp.turn_off` / `self.lamp.get_state` with write-then-read-back
-  verification and an explicit error when the pin does not match.
-- The model chooses its own wording for the confirmation instead of reciting a fixed sentence, so
-  repeated commands do not sound robotic.
+屏幕背光 `BLK` 直接接 3.3V，不占用 GPIO（`DISPLAY_BACKLIGHT_PIN = GPIO_NUM_NC`）。
 
-**Engineering hygiene**
-- No secrets in the tree or in Git history: Wi-Fi credentials are provisioned at runtime and stored
-  in NVS, and `config.h` contains only pin numbers and a weather location.
-- Weather fetch runs in its own task and never blocks the LVGL render loop; failed fetches keep the
-  last good snapshot and mark it stale instead of inventing data.
-- Custom 2-layer carrier board with a documented pin-by-pin schematic audit.
-
-## 3. Hardware Architecture
+## 4. 系统架构 🏗️
 
 ```mermaid
 flowchart LR
-    subgraph BOARD["ESP32-S3-DevKitC-1 (16 MB flash / 8 MB PSRAM)"]
-        CPU["Dual-core LX7 @240 MHz<br/>Wi-Fi 2.4 GHz"]
+    USER([用户语音])
+
+    subgraph DEV["ESP32-S3 DevKitC-1"]
+        CORE["主控<br/>XiaoZhi 语音框架 + ESP-SR 唤醒"]
+        WIFI["Wi-Fi"]
+        SPI["SPI 显示"]
+        I2C["软件 I²C"]
+        I2SIN["I2S RX"]
+        I2SOUT["I2S TX"]
+        MCP["MCP 工具层"]
     end
 
-    MIC["INMP441<br/>I2S MEMS microphone"] -->|"I2S RX<br/>BCLK 4 · WS 5 · SD 6"| CPU
-    CPU -->|"I2S TX<br/>BCLK 15 · LRC 16 · DIN 17"| AMP["MAX98357A<br/>Class-D amplifier"]
-    AMP -->|"OUT+ / OUT−"| SPK["4 Ω 3 W speaker"]
+    MIC["INMP441<br/>麦克风"] --> I2SIN
+    I2SOUT --> AMP["MAX98357A"] --> SPK["4Ω/3W 扬声器"]
+    I2C <--> AHT["AHT20<br/>温湿度"]
+    SPI --> LCD["ST7789<br/>320×240 横屏"]
+    WIFI <--> CLOUD["XiaoZhi 云端<br/>ASR · LLM · TTS"]
+    WIFI <--> OM["Open-Meteo<br/>室外天气"]
+    MCP --> AHT
+    USER --> MIC
 
-    CPU <-->|"SPI<br/>SCLK 12 · MOSI 11 · CS 10 · DC 13 · RST 14"| LCD["ST7789<br/>2.4\" 320×240 TFT"]
-
-    CPU <-->|"I²C (bit-banged)<br/>SDA 8 · SCL 9"| AHT["AHT20<br/>temperature / humidity"]
-
-    CPU -->|"GPIO18"| RELAY["Relay module<br/>IN · VCC · GND"]
-    RELAY -->|"dry contact"| LAMP["Mains lamp"]
-
-    CPU <-->|"HTTPS"| OM["Open-Meteo API"]
-    CPU <-->|"MQTT / WebSocket"| XZ["XiaoZhi cloud<br/>ASR · LLM · TTS"]
+    MCP -. "毕业设计扩展" .-> RELAY["GPIO18 → 继电器 → 演示灯"]
 ```
 
-Audio is **simplex I2S**: the microphone and the amplifier each own a peripheral, which avoids the
-clock-sharing constraints of a duplex setup on this pin budget.
+虚线部分是毕业设计扩展模块，不属于桌面助手的核心链路。
 
-## 4. Hardware Components
+## 5. 项目目录 📂
 
-| Component | Part / module | Interface | Role |
-|---|---|---|---|
-| MCU board | **ESP32-S3-DevKitC-1**, 16 MB flash, 8 MB octal PSRAM @80 MHz | — | Runs the firmware, Wi-Fi, LVGL |
-| Display | **ST7789** 2.4" TFT, 240×320 panel used in 320×240 landscape, 8-pin header, **no touch** | SPI | Dashboard |
-| Microphone | **INMP441** I2S MEMS, L/R tied to GND (left channel) | I2S RX | Voice capture |
-| Amplifier | **MAX98357A** I2S Class-D, GAIN left floating | I2S TX | Speaker drive |
-| Speaker | 4 Ω / 3 W, wired directly to the amplifier's `OUT+` / `OUT−` terminals | — | Audio output |
-| Climate sensor | **AHT20** temperature/humidity | I²C (bit-banged) | Indoor readings |
-| Relay | Single-channel 3.3 V-logic relay module, active-high input | GPIO | Lamp switching |
-| Buttons | BOOT (GPIO0), touch (GPIO47), volume up/down (GPIO40/39) | GPIO | Session control, volume |
-| Carrier PCB | Custom 2-layer, 100 × 100 mm, R5 corners, 4 × M3 | — | Replaces the breadboard |
+| 路径 | 说明 | 来源 |
+|---|---|---|
+| `main/boards/bread-compact-wifi/` | 本项目使用的板型：`config.h`（引脚定义）、板级初始化、AHT20 驱动 | 项目自有 |
+| `main/boards/common/lamp_controller.h` | 灯光/继电器 MCP 工具与 GPIO 回读校验 | 毕业设计扩展 |
+| `main/display/st7789_home_display.*` | Desk Weather 首页 UI | 项目自有 |
+| `main/display/home_weather.*` | Open-Meteo 天气拉取任务 | 项目自有 |
+| `main/display/weather_icons.*` | 自绘 40×40 天气图标 | 项目自有 |
+| `main/mcp_server.*` | MCP 工具注册与调用框架 | 上游框架 + 本项目扩展 |
+| `main/assets/`、其他 `main/boards/*` | 资源与大量官方开发板适配 | XiaoZhi 上游 |
+| `PCB_Design/` | 载板 KiCad 参考设计、网表、BOM、审查报告 | 毕业设计扩展 |
+| `docs/` | 上游文档；`UPSTREAM_README.md` 保留 XiaoZhi 原始 README | 上游 + 归档 |
+| `partitions/`、`sdkconfig*` | 分区表与编译配置 | 项目配置 |
+| `scripts/`、`docker/` | 构建/烧录辅助脚本 | 上游 + 项目修改 |
+| `prebuilt/` | 上游预编译资源 | 上游 |
 
-Interaction is **buttons + voice only** — the panel has no touch controller, and the UI is designed
-as a single non-scrolling page so no navigation gesture is required.
+## 6. 开发环境 🛠️
 
-## 5. GPIO Pin Mapping
-
-Straight from `main/boards/bread-compact-wifi/config.h`, and cross-checked against the schematic and
-the PCB netlist (pin-by-pin audit in `PCB_Design/docs/Schematic_Audit_2026-11-23.md`).
-
-| GPIO | Net name | Function | Peripheral pin |
-|---:|---|---|---|
-| 4 | `MIC_SCK` | I²S mic bit clock | INMP441 `SCK` |
-| 5 | `MIC_WS` | I²S mic word select | INMP441 `WS` |
-| 6 | `MIC_SD` | I²S mic data | INMP441 `SD` |
-| 8 | `AHT_SDA` | I²C data | AHT20 `SDA` |
-| 9 | `AHT_SCL` | I²C clock | AHT20 `SCL` |
-| 10 | `LCD_CS` | SPI chip select | ST7789 `CS` |
-| 11 | `LCD_MOSI` | SPI data | ST7789 `SDA` |
-| 12 | `LCD_SCLK` | SPI clock | ST7789 `SCL` |
-| 13 | `LCD_DC` | Data/command | ST7789 `DC` |
-| 14 | `LCD_RES` | Panel reset | ST7789 `RES` |
-| 15 | `SPK_BCLK` | I²S amp bit clock | MAX98357A `BCLK` |
-| 16 | `SPK_LRC` | I²S amp word select | MAX98357A `LRC` |
-| 17 | `SPK_DIN` | I²S amp data | MAX98357A `DIN` |
-| 18 | `RELAY_IN` | Relay control (active high) | Relay `IN` |
-| 0 | — | BOOT button: start/stop session, provisioning | on-board |
-| 39 / 40 | — | Volume down / up | on-board |
-| 47 | — | Touch button: push-to-talk | on-board |
-| 48 | — | On-board RGB LED | on-board |
-
-Not GPIO-driven:
-
-- **Display backlight (`BLK`)** is tied to 3.3 V, so the panel is always lit and no pin is spent on it
-  (`DISPLAY_BACKLIGHT_PIN = GPIO_NUM_NC`).
-- **Relay coil supply** comes from 3.3 V; GPIO18 only drives the module's input, never the coil.
-
-## 6. PCB Design
-
-The breadboard was replaced by a **custom carrier board** that the dev board plugs into through two
-1×22 female headers, so the module itself stays removable.
-
-| Parameter | Value |
+| 项 | 实际配置 |
 |---|---|
-| Outline | **100 × 100 mm**, 2 layers, FR-4, 1.6 mm, 1 oz copper |
-| Corners | **R5 mm**, drawn as real arcs in the board outline |
-| Mounting | 4 × Ø3.2 mm non-plated holes, 5 mm from each edge (concentric with the R5 corners) |
-| Standoff | 15 mm, leaving 3 mm clearance under the tallest back-side module |
-| Display | ST7789 socketed on the front, 8-pin header on the left short edge |
-| Back side | AHT20 and MAX98357A, both socketed; AHT20 placed away from the amplifier's heat |
-| Antenna | keep-out zone over the dev board's antenna, no copper, no components |
-| Actuation | Relay connector on the edge; speaker wires go straight to the amplifier terminals |
+| 框架 | **ESP-IDF 5.5.5**（`idf: >=5.5.2`） |
+| 目标芯片 | `esp32s3` |
+| 板型 | `CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI=y` |
+| UI | LVGL 9.5 + esp_lvgl_port 2.8 |
+| 语音 | esp-sr 2.4.7（AFE 唤醒） |
+| 音频 | esp_codec_dev 1.5.6，simplex I2S |
+| Flash | 16MB，双 4MB OTA + 8MB 资源分区 |
+| PSRAM | 8MB octal @ 80MHz |
+| 语言 | `CONFIG_LANGUAGE_ZH_CN=y` |
 
-**What lives in this repository.** `PCB_Design/` holds a complete KiCad reference implementation —
-schematic, board, custom footprints, netlist, BOM, dimension tables, layout/3D renders and the
-audit reports:
-
-| File | Content |
-|---|---|
-| `PCB_Design/Eliya_Carrier.kicad_sch` / `.kicad_pcb` | Schematic and board |
-| `PCB_Design/docs/Schematic_Audit_2026-11-23.md` | Pin-by-pin schematic ↔ PCB ↔ firmware audit |
-| `PCB_Design/docs/Pin_Net_Map.md` / `.xlsx` | Connector pin → net → GPIO mapping |
-| `PCB_Design/docs/SelfCheck.md` | Geometry self-check (clearance, keep-outs, hole spacing) |
-| `PCB_Design/docs/preview_*.png` | Layout and 3D renders |
-
-> These renders are **CAD output, not photographs** — they show the designed geometry, not the
-> assembled board.
-
-**Revision history (honest errata).** Rev A was fabricated and assembled; bringing it up found three
-mechanical/interface defects that are *not* present in the current schematic:
-
-1. The display header footprint used the common `VCC, GND, CS, RES, DC, SDA, SCL, BLK` order, while
-   the actual module is silkscreened `GND, 3V3, SCL, SDA, RES, DC, CS, BLK` — the socket was mirrored.
-2. The microphone was laid out as two separate 1×3 headers whose pitch did not match the module, so
-   the module could not be seated.
-3. The first outline had no corner radius and no mounting holes.
-
-Rev B (the schematic in this repository) corrects all three, and the production files were finished
-in LCEDA Professional. The upstream KiCad reference design is kept here because it documents the
-layout reasoning and the clearance calculations.
-
-## 7. Wiring and Connections
-
-### Display — ST7789, 8-pin header (module silkscreen order)
-
-| Pin | Module label | Connect to | Net |
-|---:|---|---|---|
-| 1 | `GND` | GND | `GND` |
-| 2 | `3V3` | 3.3 V | `VCC` |
-| 3 | `SCL` | GPIO12 | `LCD_SCLK` |
-| 4 | `SDA` | GPIO11 | `LCD_MOSI` |
-| 5 | `RES` | GPIO14 | `LCD_RES` |
-| 6 | `DC` | GPIO13 | `LCD_DC` |
-| 7 | `CS` | GPIO10 | `LCD_CS` |
-| 8 | `BLK` | 3.3 V (always on) | `VCC` |
-
-> The pin order above is the module's **actual** silkscreen order. Many 2.4" ST7789 modules start
-> with `VCC` instead — wiring those as if they were this one reverses power and ground.
-
-### Microphone — INMP441
-
-| Module pin | Connect to |
-|---|---|
-| `VDD` | 3.3 V |
-| `GND` | GND |
-| `SCK` | GPIO4 |
-| `WS` | GPIO5 |
-| `SD` | GPIO6 |
-| `L/R` | **GND** (selects left channel) |
-
-### Amplifier — MAX98357A
-
-| Module pin | Connect to |
-|---|---|
-| `VIN` | 3.3 V |
-| `GND` | GND |
-| `SD` | 3.3 V (always enabled) |
-| `GAIN` | **floating** (fixed gain) |
-| `DIN` | GPIO17 |
-| `BCLK` | GPIO15 |
-| `LRC` | GPIO16 |
-
-The speaker connects **directly to the module's `OUT+` / `OUT−` terminals**. That output is a
-bridge-tied load: **neither terminal may be tied to ground**, and the carrier board deliberately has
-no speaker connector of its own.
-
-### Climate sensor — AHT20
-
-| Module pin | Connect to |
-|---|---|
-| `VCC` | 3.3 V |
-| `GND` | GND |
-| `SDA` | GPIO8 |
-| `SCL` | GPIO9 |
-
-### Relay
-
-| Module pin | Connect to |
-|---|---|
-| `VCC` | 3.3 V |
-| `GND` | GND |
-| `IN` | GPIO18 |
-
-The relay's `COM` / `NO` / `NC` screw terminals stay on the relay board and switch the lamp circuit;
-they are not routed on the carrier PCB.
-
-## 8. Firmware Environment
-
-| Item | Version / value |
-|---|---|
-| Framework | **ESP-IDF 5.5.5** (`idf: >=5.5.2`) |
-| Target | `esp32s3` |
-| Board profile | `CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI=y` |
-| UI | **LVGL 9.5** + `esp_lvgl_port` 2.8 |
-| Audio | `esp_codec_dev` 1.5.6, simplex I2S |
-| Wake word | `esp-sr` 2.4.7 (AFE) |
-| Flash | 16 MB, custom table `partitions/v2/16m.csv` (dual 4 MB OTA + 8 MB asset partition) |
-| PSRAM | 8 MB octal, 80 MHz |
-| Language | `CONFIG_LANGUAGE_ZH_CN=y` |
-| Base project | [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) (MIT), pinned at `66bf9f7` |
-
-`sdkconfig` is committed on purpose: it pins the board type, partition table, font sizes and PSRAM
-mode so a fresh clone reproduces the tested binary instead of silently building a different one.
-
-## 9. Build and Flash Instructions
-
-**Prerequisites**
-
-- ESP-IDF **5.5.x** installed and exported (`idf.py` on `PATH`).
-  On Windows: run `export.bat` from the IDF directory, or use the IDF PowerShell shortcut.
-- A USB-C data cable connected to either port of the DevKitC-1.
-
-**Build**
+编译与烧录：
 
 ```bash
-git clone https://github.com/Mrsong503/Eliyas-Mind-ESP32-S3.git
-cd Eliyas-Mind-ESP32-S3
-
-idf.py set-target esp32s3     # first checkout only; sdkconfig is already provided
+idf.py set-target esp32s3      # 首次 checkout
 idf.py build
+idf.py -p COMx flash monitor   # Windows，端口按实际修改
+# Linux/macOS：idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
-The first build pulls the component manager dependencies (LVGL, ESP-SR, codec, fonts) and takes a
-few minutes; later builds are incremental.
+仓库提交了 `sdkconfig`，用于固定已验证过的板型、分区和外设配置。
 
-**Flash and monitor**
+## 7. 项目分支 🌿
 
-```bash
-idf.py -p COM5 flash monitor   # Windows
-idf.py -p /dev/ttyUSB0 flash monitor   # Linux/macOS
-```
-
-If flashing fails with a connect error, hold **BOOT**, tap **RST**, release **BOOT**, then retry.
-
-> Note for paths containing non-ASCII characters: ESP-IDF's CMake/Kconfig step can fail on such
-> paths on Windows. `scripts/build_aht20.py` documents a workaround (build from an ASCII path) and
-> is kept for reference.
-
-## 10. Configuration Instructions
-
-**Wi-Fi — nothing to configure in the repository.**
-Credentials are provisioned at runtime (BluFi / XiaoZhi app) and stored in NVS on the device. The
-firmware never contains an SSID or password, and this repository contains none either.
-
-**Weather location.** Edit `main/boards/bread-compact-wifi/config.h`:
-
-```c
-#define WEATHER_CITY_NAME  "Chengdu"
-#define WEATHER_LATITUDE   30.8106
-#define WEATHER_LONGITUDE  103.8878
-```
-
-Leave them empty/zero and the UI shows "city not configured" and performs no network request. There
-is no IP-based geolocation and no default city.
-
-**Pins.** All pin assignments live in the same `config.h`. Changing a pin requires a matching change
-in the carrier board, so treat that file as the single source of truth.
-
-**Refresh rates.** Outdoor weather is fetched every 15 minutes (the upstream model only updates every
-15 minutes, so polling faster just burns the free quota). Indoor AHT20 is read every 10 seconds —
-it is a local sensor and costs nothing.
-
-**Data attribution.** Weather data comes from [Open-Meteo](https://open-meteo.com/) under CC BY 4.0.
-The attribution is intentionally kept off the small screen and belongs in the project documentation
-(and in any slide or paper that reproduces the dashboard).
-
-## 11. Functional Verification
-
-Verified on the assembled device over serial (`idf.py monitor`) and by direct observation.
-
-| Function | Evidence |
+| 分支 | 定位 |
 |---|---|
-| Boot safe state | `LampController: boot safe state: GPIO18=LOW (power=false)` on every reset |
-| Relay actuation by voice | `MCP: tools/call received: self.lamp.turn_on` → `LampController: execute: GPIO18 -> 1 (power=true, changed=true, readback=1)`; audible relay click, lamp lights |
-| Lamp off by voice | `execute: GPIO18 -> 0 (power=false, changed=true, readback=0)`; relay releases |
-| State query | `self.lamp.get_state` returns the pin-synchronised state, no re-sync needed |
-| Spoken confirmation | Model replies in its own words (e.g. "灯已开。"), no fixed template, no hardware disclaimer |
-| MCP registration | `tools/list(ai=1): 7 tool(s)` with the lamp and sensor tools present |
-| Indoor climate | AHT20 readings rendered on the dashboard; `self.sensor.get_temperature_humidity` returns live values |
-| Outdoor weather | `HomeWeather: weather updated: 16.6°C code=3 is_day=1`; glyph and temperature update on screen |
-| Time sync | Cloud time applied at boot; before sync the UI shows `--:--` / "time not synced" |
-| Audio output | Speech playback through MAX98357A and the 4 Ω speaker |
-| Wi-Fi stability | `Setting WiFi power save level: PERFORMANCE (NONE)`; power save is overridden because the device is mains-powered and TLS handshakes were timing out in low-power mode |
+| `master` | **主项目分支**，维护 Eliya's Mind 核心桌面 AI 助手功能：语音、音频、Wi-Fi、AHT20、TFT 显示 |
+| `graduation-final` | **毕业设计扩展分支**，包含继电器/灯光 MCP 控制、演示 LED 负载适配和专用载板 PCB 资料；当前也是 GitHub 默认分支 |
+| `feature/st7789-ui` | ST7789 显示相关开发分支 |
+| `feature/landscape-ui-mcp` | 横屏 UI 与 MCP 工具开发分支 |
+| `fix/esp-video-kconfig` | ESP-Video 依赖配置修复分支 |
 
-Not verified / not claimed: microphone capture on the **Rev A carrier board** (header pitch defect —
-worked on the breadboard), and any long-term reliability or thermal data.
+> 说明：目前 `master` 与 `graduation-final` 指向同一提交，继电器控制等扩展代码随主线一同保留；长期规划是把毕业设计专用内容进一步收敛到扩展分支，让主分支更聚焦于桌面助手。毕业设计《基于 ESP32 的智能家居语音交互控制系统》是 Eliya's Mind 的**一个扩展版本**，不是这个项目本身。
 
-## 12. Project Structure
+## 8. 项目状态与未来计划 📈
 
-```
-.
-├── main/
-│   ├── boards/
-│   │   ├── bread-compact-wifi/          # board profile used by this build
-│   │   │   ├── config.h                 # pins, panel geometry, weather location
-│   │   │   ├── compact_wifi_board.cc    # board init, AHT20 accessor, MCP sensor tool
-│   │   │   └── aht20_sensor.{h,cc}      # bit-banged I²C driver
-│   │   └── common/
-│   │       └── lamp_controller.h        # GPIO18 relay + read-back verification + MCP tools
-│   ├── display/
-│   │   ├── st7789_home_display.{h,cc}   # desk dashboard (LVGL, absolute layout)
-│   │   ├── home_weather.{h,cc}          # Open-Meteo fetch task + snapshot
-│   │   ├── weather_icons.{h,c}          # 8 × 40×40 ARGB8888 glyphs, 4× supersampled
-│   │   └── lvgl_display/                # shared LVGL plumbing from upstream
-│   ├── mcp_server.{h,cc}                # MCP tool registry / JSON-RPC
-│   └── ...
-├── PCB_Design/                          # KiCad reference design + audits + renders
-│   ├── Eliya_Carrier.kicad_sch/.kicad_pcb
-│   └── docs/                            # netlist, BOM, pin map, layout, 3D, audit reports
-├── partitions/v2/16m.csv                # 16 MB flash layout (dual OTA + asset partition)
-├── scripts/                             # helper scripts (asset generation, build wrapper)
-├── sdkconfig                            # committed, pins the tested configuration
-└── docs/                                # upstream documentation (see UPSTREAM_README.md)
-```
+### ✅ 已完成并实际验证
 
-## 13. Future Improvements
+- XiaoZhi 语音对话链路（唤醒、上传、云端应答、语音播放）
+- INMP441 采集与 MAX98357A 扬声器输出
+- AHT20 温湿度读取与语音查询
+- ST7789 320×240 仪表盘：云端授时、Open-Meteo 天气、室内温湿度
+- Wi-Fi 配网与联网；仓库无硬编码凭据
+- 灯光 MCP 工具的 GPIO18 写入 + 回读校验与继电器实测
 
-**Hardware**
-- Rev B carrier: corrected display header order, single 2×3 microphone socket, R5 corners and mounting
-  holes — all already in the current schematic, pending the next fabrication run.
-- Add reverse-polarity and ESD protection on the 3.3 V rail feeding the amplifier.
-- Widen the 3.3 V trunk: the current 0.254 mm signal-class trace is thin for the amplifier's peak current.
+### ⚠️ 已实现但未完整验证
 
-**Firmware**
-- Cache weather to NVS so a reboot does not blank the outdoor panel until the first fetch completes.
-- Add a second dashboard page (forecast) on long-press, now that the layout has room.
-- Move the AHT20 to hardware I²C once a free peripheral is available, removing the bit-bang timing.
-- Expose the light-bar brightness as a persisted setting so "night mode" does not need a re-flash.
+- Rev A 载板上的麦克风插座（针距与模块不匹配，面包板阶段语音输入正常）
+- 载板的量产一致性与长期稳定性
 
-**Tooling**
-- Replace the Python geometry scripts with `kicad-cli` DRC in CI so the board is checked on every commit.
-- Add a hardware-in-the-loop smoke test that flashes, boots, and asserts on the `readback=` log line.
+### 🚧 未来方向
 
-## 14. License and Attribution
+- 完善桌面信息展示（日历、提醒、更多天气细节）
+- 增加更多 MCP 工具，让助手能操作更多桌面设备
+- 天气数据本地缓存，断电重启后不用等首次联网
+- Rev B 载板修正屏幕插座顺序、麦克风封装与安装孔
+- 在资源允许时增加触摸交互与多页显示
 
-This project is released under the **MIT License** — see [LICENSE](LICENSE). The original copyright
-notice of the upstream project is retained.
+## 9. 图片与演示 🖼️
 
-- Built on **[xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)** (MIT, © Shenzhen Xinzhi Future
-  Technology Co., Ltd. and contributors). Upstream documentation is archived at
-  [`docs/UPSTREAM_README.md`](docs/UPSTREAM_README.md).
-- Weather data by **[Open-Meteo.com](https://open-meteo.com/)** (CC BY 4.0).
-- Fonts: upstream `78/xiaozhi-fonts` (LVGL Montserrat + a 6845-glyph CJK subset). Weather glyphs in
-  this repository were generated from scratch and are covered by the project license.
+> 当前仓库里还没有本项目实机照片或演示视频。此处预留位置，后续补充真实素材；不使用网上其他 ESP32 项目的图片冒充实物。
 
-If you reuse the hardware design, note that it switches mains voltage through a relay — that part of
-the circuit is not isolated on the low-voltage side and should not be treated as a finished product.
+**实机照片（待补充）**
+
+<!-- 在这里插入：整机正面 / 屏幕特写 / 音频模块接线 -->
+
+**桌面 UI 截图（待补充）**
+
+<!-- 在这里插入：320×240 首页仪表盘实拍 -->
+
+**硬件设计图**
+
+`PCB_Design/docs/preview_front_2x.png` 与 `PCB_Design/docs/preview_3d_front_14x.png` 是 KiCad 生成的**设计渲染图**（非实机照片），用于说明载板布局。
+
+## 10. 致谢与许可证 📄
+
+- 本项目基于 [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) 构建，保留其 MIT 许可证与原始版权声明，详见 [LICENSE](LICENSE)。上游 README 归档于 [`docs/UPSTREAM_README.md`](docs/UPSTREAM_README.md)。
+- 天气数据来自 [Open-Meteo.com](https://open-meteo.com/)，依据 CC BY 4.0 使用；署名保留在文档中。
+- 字体来自上游 `78/xiaozhi-fonts`；天气图标为本项目自绘。
+- 现有 `LICENSE` 文件保持原样，未替换为新的许可证声明。
