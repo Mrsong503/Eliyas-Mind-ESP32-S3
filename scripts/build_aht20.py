@@ -13,14 +13,18 @@ import shutil
 import subprocess
 import sys
 
-IDF_PATH = 'C:/Espressif/frameworks/esp-idf-v5.5.5'
-VENV_PY = 'C:/Espressif/python_env/idf5.5_py3.11_env/Scripts/python.exe'
-# 真实项目路径（含 Unicode 左单引号 U+2018）
-REAL_PROJECT = os.path.normpath(
-    'c:/Users/13455/Desktop/Eliya\u2018s mind/reference/xiaozhi-esp32'
+# 全部改为环境变量可覆盖，默认值仅为本机示例，公开仓库不含个人路径。
+IDF_PATH = os.environ.get('IDF_PATH', 'C:/Espressif/frameworks/esp-idf-v5.5.5')
+VENV_PY = os.environ.get(
+    'IDF_PYTHON',
+    os.path.join(os.path.dirname(IDF_PATH), 'python_env', 'idf5.5_py3.11_env', 'Scripts', 'python.exe'),
 )
-# 纯 ASCII 编译目录
-BUILD_ROOT = 'C:/xiaozhi-build'
+# 待编译的工程目录（默认即本仓库根目录；此处保留可覆盖，便于特殊场景）
+REAL_PROJECT = os.path.normpath(
+    os.environ.get('PROJECT_DIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+)
+# 纯 ASCII 编译目录（ESP-IDF 无法处理含 Unicode 的源码路径）
+BUILD_ROOT = os.environ.get('BUILD_ROOT', os.path.join(os.environ.get('TEMP', '/tmp'), 'xiaozhi-build'))
 
 
 def activate_env():

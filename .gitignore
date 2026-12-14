@@ -18,3 +18,11 @@ main/mmap_generate_emoji.h
 *.bin
 mmap_generate_*.h
 .clangd
+
+# ---- Eliya's Mind ----
+# 临时分析产物与日志（PCB 设计过程中生成）
+PCB_Design/docs/_*
+*.log
+*.bak
+*.orig
+__pycache__/
