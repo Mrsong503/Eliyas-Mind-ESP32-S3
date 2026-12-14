@@ -24,7 +24,7 @@ Eliya's Mind 的定位是**桌面 AI 助手**，毕业设计只是它的一个�
 
 智能家居控制（继电器、外部 LED 演示负载、专用载板 PCB）属于**扩展方向**，不是整个项目的定义。相关代码和资料保留在项目中，但 README 主体介绍的是桌面助手本身。
 
-> 📌 当前 GitHub 默认分支名为 `graduation-final`，这是历史沿革形成的分支命名；**仓库所代表的项目仍是 Eliya's Mind 桌面 AI 助手**。分支关系见第 7 节。
+> 📌 当前 GitHub 默认分支为 `master`（Eliya's Mind 主项目），公开分支只有 `master` 与 `graduation-final`（毕业设计扩展），分支关系见第 7 节。
 
 ## 2. 核心功能 ✨
 
@@ -146,11 +146,12 @@ flowchart LR
 | `main/display/weather_icons.*` | 自绘 40×40 天气图标 | 项目自有 |
 | `main/mcp_server.*` | MCP 工具注册与调用框架 | 上游框架 + 本项目扩展 |
 | `main/assets/`、其他 `main/boards/*` | 资源与大量官方开发板适配 | XiaoZhi 上游 |
-| `PCB_Design/` | 载板 KiCad 参考设计、网表、BOM、审查报告 | 毕业设计扩展 |
+| `hardware/graduation-extension/` | 毕业设计扩展资料（仅存在于 `graduation-final` 分支）：脱敏嘉立创 EDA 工程、原理图 PDF、PCB 铜层预览与早期 KiCad 草稿归档 | 毕业设计扩展 |
 | `docs/` | 上游文档；`UPSTREAM_README.md` 保留 XiaoZhi 原始 README | 上游 + 归档 |
 | `partitions/`、`sdkconfig*` | 分区表与编译配置 | 项目配置 |
-| `scripts/`、`docker/` | 构建/烧录辅助脚本 | 上游 + 项目修改 |
-| `prebuilt/` | 上游预编译资源 | 上游 |
+| `scripts/` | 构建、资源与工具脚本（官方构建入口 `scripts/build.py`） | 上游 + 项目修改 |
+| `docker/firmware-builder/` | 上游 CI 固件构建器（对应 workflow 已移除，当前仅作参考） | 上游 |
+| `prebuilt/` | bread-compact-wifi 预编译整包固件（尚未被构建流程引用） | 上游 + 项目 |
 
 ## 6. 开发环境 🛠️
 
@@ -181,13 +182,10 @@ idf.py -p COMx flash monitor   # Windows，端口按实际修改
 
 | 分支 | 定位 |
 |---|---|
-| `master` | **主项目分支**，维护 Eliya's Mind 核心桌面 AI 助手功能：语音、音频、Wi-Fi、AHT20、TFT 显示 |
-| `graduation-final` | **毕业设计扩展分支**，包含继电器/灯光 MCP 控制、演示 LED 负载适配和专用载板 PCB 资料；当前也是 GitHub 默认分支 |
-| `feature/st7789-ui` | ST7789 显示相关开发分支 |
-| `feature/landscape-ui-mcp` | 横屏 UI 与 MCP 工具开发分支 |
-| `fix/esp-video-kconfig` | ESP-Video 依赖配置修复分支 |
+| `master` | **主项目分支（GitHub 默认分支）**，维护 Eliya's Mind 核心桌面 AI 助手功能：语音、音频、Wi-Fi、AHT20、TFT 显示 |
+| `graduation-final` | **毕业设计扩展分支**，在 master 基础上增加继电器/灯光 MCP 控制、演示 LED 负载适配，以及 `hardware/graduation-extension/` 下的载板设计历史与打样资料 |
 
-> 说明：目前 `master` 与 `graduation-final` 指向同一提交，继电器控制等扩展代码随主线一同保留；长期规划是把毕业设计专用内容进一步收敛到扩展分支，让主分支更聚焦于桌面助手。毕业设计《基于 ESP32 的智能家居语音交互控制系统》是 Eliya's Mind 的**一个扩展版本**，不是这个项目本身。
+> 说明：`master` 与 `graduation-final` 已不是同一提交：`graduation-final` 在 `master` 基础上多出 `hardware/graduation-extension/` 下的毕业设计资料（含早期 KiCad 草稿归档）。继电器控制等扩展代码目前仍随主线保留在 master；公开仓库只有以上两个分支。毕业设计《基于 ESP32 的智能家居语音交互控制系统》是 Eliya's Mind 的**一个扩展版本**，不是这个项目本身。
 
 ## 8. 项目状态与未来计划 📈
 
@@ -202,16 +200,16 @@ idf.py -p COMx flash monitor   # Windows，端口按实际修改
 
 ### ⚠️ 已实现但未完整验证
 
-- Rev A 载板上的麦克风插座（针距与模块不匹配，面包板阶段语音输入正常）
-- 载板的量产一致性与长期稳定性
+- 桌面端长时间连续运行的稳定性
 
 ### 🚧 未来方向
 
 - 完善桌面信息展示（日历、提醒、更多天气细节）
 - 增加更多 MCP 工具，让助手能操作更多桌面设备
 - 天气数据本地缓存，断电重启后不用等首次联网
-- Rev B 载板修正屏幕插座顺序、麦克风封装与安装孔
 - 在资源允许时增加触摸交互与多页显示
+
+> 载板 PCB 的迭代记录、制造资料与遗留问题维护在 `graduation-final` 分支的 `hardware/graduation-extension/` 目录。
 
 ## 9. 图片与演示 🖼️
 
@@ -226,10 +224,6 @@ idf.py -p COMx flash monitor   # Windows，端口按实际修改
 **桌面 UI 截图（待补充）**
 
 <!-- 在这里插入：320×240 首页仪表盘实拍 -->
-
-**硬件设计图**
-
-`PCB_Design/docs/preview_front_2x.png` 与 `PCB_Design/docs/preview_3d_front_14x.png` 是 KiCad 生成的**设计渲染图**（非实机照片），用于说明载板布局。
 
 ## 10. 致谢与许可证 📄
 
